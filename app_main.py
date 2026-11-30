@@ -5378,7 +5378,8 @@ class MainWindow(QMainWindow):
         그리기는 _render_elo 가 들고 있는 값으로."""
         w = QWidget()
         v = QVBoxLayout(w)
-        self.gb_elo = QGroupBox("ELO(랭킹 점수, 지금 시즌)")
+        self._elo_title = "ELO(랭킹 점수, 지금 시즌)"
+        self.gb_elo = QGroupBox(self._elo_title)
         self.gb_elo.setToolTip(glossary.tip("elo"))
         ev = QVBoxLayout(self.gb_elo)
         top = QHBoxLayout()
@@ -16908,7 +16909,7 @@ class MainWindow(QMainWindow):
         data = self._elo.get(self._ouid) if self._ouid else None
         pts = self._elo_points()
         start, known = season_span(self._rank_seasons, data.snap_season_start if data else None, datetime.now())
-        self.gb_elo.setTitle(f"ELO(랭킹 점수): {season_title(start, known)}")
+        self._elo_title = f"ELO(랭킹 점수): {season_title(start, known)}"   # 견주기 모드 제목은 _on_elo_cmp_changed
         self.gb_team_value.setTitle(f"구단가치: {season_title(start, known)}")
         self.lb_elo_tier.setText(rank_tier_change_text(pts))
         self.lb_elo_tier.setVisible(bool(pts))
@@ -16958,6 +16959,7 @@ class MainWindow(QMainWindow):
     def _on_elo_cmp_changed(self) -> None:
         """[이번 시즌 | 지난 시즌과 견주기] — 견주기는 가로축이 날짜가 아니라 경과 일수라 확대 막대를 숨긴다."""
         cmp = self.seg_elo_cmp.current() == 1
+        self.gb_elo.setTitle("ELO(랭킹 점수): 이번 시즌과 지난 시즌 (시즌 시작부터 며칠째)" if cmp else self._elo_title)
         self.zoom_elo.setVisible(not cmp and len(self._elo_points()) >= 3)
         self.lb_elo_cmp.setVisible(cmp)
         self._draw_elo_chart()
@@ -17013,10 +17015,10 @@ class MainWindow(QMainWindow):
         if len(curve) >= 2:
             has_prev = any(b is not None for b in prev)
             vals = [a for _k, a, _b in curve] + [b for b in prev if b is not None]
-            legend = [("이번 시즌", T.CHART_LINE, False)] + ([("지난 시즌", T.CHART_NEUTRAL, False)] if has_prev else [])
+            legend = [("이번 시즌", T.CHART_LINE, False)] + ([("지난 시즌", T.CHART_PREV, True)] if has_prev else [])
             self.elo_chart.set_data([(f"{k}일", a, None) for k, a, _b in curve], axis=charts.Axis.fit(vals), avg=False,
                                     ma=prev if has_prev else None, ma_name="지난 시즌", legend=legend,
-                                    headline=f"{curve[-1][1]:,.2f}")
+                                    headline=f"{curve[-1][1]:,.2f}", ma_color=T.CHART_PREV, ma_dashed=True)
             self.elo_chart.setVisible(True)
         else:
             self.elo_chart.set_data([])

@@ -208,6 +208,7 @@ CHART_LINE = _P["CHART_LINE"]        # 추이 그래프 기본 선(66 G0 · 3.2.
 CAL_FILL = _P["CAL_FILL"]            # 달력 칸 FC 진하기(66 G5 · 3.2.2 부터 강조와 따로)
 CHART_RANK = _P["CHART_RANK"]        # 점수 그래프의 순위 점선·오른쪽 축(57 K5) — 초록 점수선·컷 선과 색약에서도 갈리는 주황
 CHART_VALUE = _P["CHART_VALUE"]      # 구단가치 그래프 선·띠(66 G3)
+CHART_PREV = CHART_RANK              # 점수 [지난 시즌과 견주기]의 지난 시즌 점선(3.16.1) — 회색 가는 선은 겹친 날이 안 보였다 · 그 모드엔 순위 점선이 없어 색이 겹치지 않는다
 
 CHART_ON_MARK = "#ffffff"            # 색 점·골대 맞은 슛 위의 흰 글자·테두리(두 테마 같음)
 CHART_ON_MARK_DARK = "#151616"       # 밝은 칸(게임 초록·무 연회색) 위 글자 — 게임 결과 칸 글자색(95)

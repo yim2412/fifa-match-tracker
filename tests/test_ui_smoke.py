@@ -9655,6 +9655,23 @@ def test_elo_compare_with_last_season_by_elapsed_day():
         assert [(x[0], x[1]) for x in ch._points] == [("2일", 2500.0), ("3일", 2550.0), ("5일", 2600.0)], ch._points
         assert ch._ma == [2000.0, None, 2100.0] and ch._ma_name == "지난 시즌", "지난 시즌 같은 날 점수가 아니다"
         assert ch._refs == () and ch._x_dates is None and ch._ranks is None and ch._band is None, "날짜가 다른 컷·순위를 겹쳤다"
+        assert ch._ma_color == T.CHART_PREV and ch._ma_dashed, "지난 시즌 선이 예전 회색 가는 선이다(겹친 날이 안 보였다)"
+        assert ("지난 시즌", T.CHART_PREV, True) in ch._legend, ch._legend
+        assert "지난 시즌" in _win.gb_elo.title() and "09/10" not in _win.gb_elo.title(), _win.gb_elo.title()
+
+        def prev_pixels(dashed: bool) -> int:   # 값만 넘기고 그리지 않으면 빈 검사 — 실제 그림에서 그 색 픽셀을 센다
+            c = charts.AreaTrendChart()
+            c.resize(600, 260)
+            c.set_data([("1일", 10.0, None), ("2일", 20.0, None), ("3일", 15.0, None)], axis=charts.Axis.fit([5, 25]),
+                       avg=False, ma=[12.0, 18.0, 22.0], ma_color=T.CHART_PREV, ma_dashed=dashed)
+            img = c.grab().toImage()
+            want = QColor(T.CHART_PREV)
+            return sum(1 for x in range(0, img.width(), 2) for y in range(0, img.height(), 2)
+                       if abs(QColor(img.pixel(x, y)).red() - want.red()) < 8
+                       and abs(QColor(img.pixel(x, y)).green() - want.green()) < 8
+                       and abs(QColor(img.pixel(x, y)).blue() - want.blue()) < 8)
+        solid, dash = prev_pixels(False), prev_pixels(True)
+        assert solid > 20 and 0 < dash < solid * 0.85, (solid, dash)
         assert not _win.zoom_elo.isVisibleTo(_win) and not _win.lb_elo_band.isVisibleTo(_win)
         t = _win.lb_elo_cmp.text()
         assert _win.lb_elo_cmp.isVisibleTo(_win)
@@ -9665,6 +9682,7 @@ def test_elo_compare_with_last_season_by_elapsed_day():
         _app.processEvents()
         assert ch._refs and ch._x_dates is not None and not _win.lb_elo_cmp.isVisibleTo(_win)
         assert _win.zoom_elo.isVisibleTo(_win), "돌아왔는데 확대 막대가 숨은 채다"
+        assert "09/10" in _win.gb_elo.title(), "돌아왔는데 제목이 견주기 그대로다"
         # 시즌표가 없으면 견주기를 못 고르고 이번 시즌으로 돌아간다
         _win.seg_elo_cmp.set_current(1)
         _win._rank_seasons = []

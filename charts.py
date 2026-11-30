@@ -242,6 +242,7 @@ class AreaTrendChart(_Chart):
       color      선·점·띠 색(기본 T.CHART_LINE)
       legend     [(이름, 색, 점선?)] — 왼쪽 위 범례
       headline   오른쪽 위 큰 글자(지금 값)
+      ma_color · ma_dashed  ma 선 색·점선(3.16.1 점수 견주기). 색을 주면 굵기도 추이 선과 같게 · 안 주면 예전 회색 가는 선
     """
 
     BASE_MIN_H = 170
@@ -257,6 +258,8 @@ class AreaTrendChart(_Chart):
         self._avg = True
         self._baseline: float | None = None
         self._ma: list[float | None] | None = None
+        self._ma_color: str | None = None    # None = 예전 회색 가는 선(기본 그림은 얼린 사본과 같아야)
+        self._ma_dashed = False
         self._ma_name = "7일 평균"
         self._counts = False
         self._refs: tuple = ()
@@ -276,8 +279,9 @@ class AreaTrendChart(_Chart):
                  x_dates: list | None = None, weak: list[bool] | None = None,
                  avg_weights: list[int] | None = None, ranks: list[int | None] | None = None,
                  band: list[tuple[float, float] | None] | None = None, color: str | None = None,
-                 legend=(), headline: str | None = None) -> None:
+                 legend=(), headline: str | None = None, ma_color: str | None = None, ma_dashed: bool = False) -> None:
         self._points = list(points)
+        self._ma_color, self._ma_dashed = ma_color, ma_dashed
         if band is not None and len(band) != len(self._points):
             raise ValueError(f"band 길이 {len(band)} != 점 {len(self._points)}")
         self._band = list(band) if band is not None and any(band) else None
@@ -534,7 +538,9 @@ class AreaTrendChart(_Chart):
         return cands[-1]
 
     def _draw_ma(self, p: QPainter, xs: list[float], y_of) -> None:
-        pen = QPen(QColor(T.CHART_NEUTRAL), self.MA_W)
+        pen = QPen(QColor(self._ma_color or T.CHART_NEUTRAL), self.MA_W if self._ma_color is None else TREND_LINE_W)
+        if self._ma_dashed:
+            pen.setStyle(Qt.PenStyle.DashLine)
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
         p.setPen(pen)
