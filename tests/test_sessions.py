@@ -608,6 +608,60 @@ def test_elo_pace_span_by_hand():
     assert ss.elo_pace_span(curve, 1, 6).cur == (900.0, 1100.0)                          # 양끝 포함
 
 
+def _er(mo, d, h, mi, elo, rank):
+    return {"taken_at": datetime(2026, mo, d, h, mi).isoformat(), "elo": elo, "rank": rank}
+
+
+def test_elo_pace_ranks_follow_the_same_record():
+    sp = ss.season_spans([S_A, S_B], NOW)
+    rows = [_er(9, 10, 9, 0, 1000.0, 5000),
+            _er(9, 10, 20, 0, 1010.0, 4800),                    # 같은 날 늦은 기록 — 점수처럼 순위도 늦은 값
+            _er(9, 12, 9, 0, 1050.0, 0),                        # 0 은 1만 위 밖(None)
+            _er(10, 29, 8, 0, 900.0, 7000),
+            _er(10, 31, 9, 0, 960.0, None),
+            {"taken_at": datetime(2026, 10, 31, 10).isoformat(), "rank": 1}]   # 점수 없는 줄 — 순위도 안 쓴다
+    p = ss.elo_pace(rows, sp, NOW)
+    assert p.ranks == [(1, 7000, 4800), (2, None, None), (3, None, None), (4, None, None)], p.ranks
+    assert p.prev_by_day == {1: (1010.0, 4800), 3: (1050.0, None)}, p.prev_by_day
+
+
+def test_elo_pace_span_rank_ends():
+    curve = [(1, 900.0, 1000.0), (2, 950.0, 1010.0), (3, 990.0, 1020.0)]
+    ranks = [(1, 9000, None), (2, 8000, 500), (3, 7000, 400)]
+    s = ss.elo_pace_span(curve, 1, 3, ranks)
+    assert s.cur_rank == (9000, 7000) and s.prev_rank == (500, 400), s
+    s = ss.elo_pace_span(curve, 1, 2, ranks)
+    assert s.cur_rank == (9000, 8000) and s.prev_rank is None, "1만 위 안 기록이 하루뿐인데 오르내림을 냈다"
+    assert ss.elo_pace_span(curve, 1, 3).cur_rank is None       # 순위를 안 넘기면 예전 그대로
+
+
+def test_elo_pace_summary_same_day_and_progress_by_hand():
+    sp = ss.season_spans([S_A, S_B], NOW)                       # 지난 시즌 B 49일
+    rows = [_er(9, 10, 9, 0, 1000.0, 5000),                     # B 1일째
+            _er(9, 12, 9, 0, 1100.0, 4000),                     # B 3일째
+            _er(9, 13, 9, 0, 1150.0, 3500),                     # B 4일째
+            _er(10, 29, 9, 0, 900.0, 9000),                     # 이번 1일째
+            _er(10, 31, 9, 0, 960.0, 6000)]                     # 이번 3일째(마지막 기록 날)
+    p = ss.elo_pace(rows, sp, NOW)
+    s = ss.elo_pace_summary(p, None, 56)
+    d = s.same_day
+    assert (d.k, d.k_prev, d.elo, d.rank, d.prev_elo, d.prev_rank) == (3, 3, 960.0, 6000, 1100.0, 4000), d
+    g = s.progress
+    # 3 / 56 × 49 = 2.625 → 반올림해 3일째
+    assert g.share == 3 / 56 and g.k_prev == 3 and not g.estimated, g
+    g = ss.elo_pace_summary(p, None, 37, True).progress          # 3 / 37 × 49 = 3.97 → 4일째(이번 경과 4일 안)
+    assert (g.k_prev, g.prev_elo, g.prev_rank, g.estimated) == (4, 1150.0, 3500, True), g
+    g = ss.elo_pace_summary(p, None, 12).progress                # 3 / 12 × 49 = 12.25 → 12일째 — 이번 경과(4일) 뒤 날도 본다
+    assert g.k_prev == 12 and g.prev_elo is None, "기록 없는 날을 가까운 날로 메웠다"
+    over = ss.elo_pace_summary(p, None, 2).progress              # 공지보다 늦게까지 이어진 시즌
+    assert over.k_prev == 49 and over.share == 1.0, "진행률이 100% 를 넘었다"
+    none = ss.elo_pace_summary(p, None, None)
+    assert none.progress is None and none.progress_why == "no_length" and none.same_day is not None
+    only = ss.elo_pace(rows, sp[:1], NOW)
+    assert ss.elo_pace_summary(only, None, 56).progress_why == "no_prev"
+    assert ss.elo_pace_summary(None, None, 56).same_day is None
+
+
 def test_elo_pace_states_none_and_empty():
     rows = [_e(10, 30, 9, 0, 900.0)]
     assert ss.elo_pace(rows, [], NOW) is None                   # 시즌표가 없다

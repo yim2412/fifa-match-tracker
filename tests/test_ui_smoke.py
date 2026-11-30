@@ -1387,7 +1387,7 @@ def test_no_table_elides_at_min_or_default_size():
     import widgets
     # 메인 창의 표만 — 대화상자 안의 표(포지션 선수 · 선수 카드 [랭커 기록])는 열 때 생기고 앞 테스트가 열어 둔다
     tables = [t for t in _win.findChildren(widgets.FitTableWidget) if t.window() is _win]
-    assert len(tables) == 55, len(tables)   # 55 = 122 ③ [점수·예측] 같은 OVR 구간별 표(채운 표는 test_122_squad_cmp_… 가 잰다) · 54 = 97 조각 3 [영입 전후] 포메이션 표 · [성적 진단 › 분포 대비] 표(채운 표는 test_97_formation_view_… · test_distcmp_tab_… 가 잰다) · 52 = 97 조각 2 [시즌 돌아보기] 지난 시즌 같은 시점 표(채운 표는 test_review_page_… 가 잰다) · 51 = 97 조각 1 [플레이 기록] 표 다섯(세션 구간 · 세션 목록 · 연패 셋)과 [경기 습관] 요일 표(채운 표는 test_playlog_tabs_… 가 잰다) · 45 = 88 [내 기록] 업적 표(채운 표는 test_records_page_… 가 잰다) · 44 = 87 V3 [강화 비용] 시도 횟수 표(채운 표는 test_enhance_page_shows_result 가 잰다) · 43 = 68 C6 [주간 시세] 표(채운 표는 test_68_price_week_tab_… 가 잰다) · 42 = 83 [강화 비용] 단계 표·금액 구간 표(채운 표는 test_enhance_page_shows_result 가 잰다) · 40 = 82 [영입 전후] 표 둘 · 38 = 77 B [팀컬러 랭킹] 표가 [상대 팀컬러] 줄 목록으로 합쳐짐 · 39 = 67 R4 [주간 요약] 넷(급상승·하루 최다 승·구단가치 끝·주차)·R6 [보상] 구단가치별이 줄 목록·막대로 빠짐 · 44 = 67 R3 [팀컬러 승률]·R10 랭커 픽 셋·[추천] 카드가 줄 목록으로 빠짐 · 49 = 67 R1·R7 [가성비]·[구단가치] 둘·[메타 변화] 둘이 줄 목록(MetricRowList)으로 빠짐 · 54 = 65 M4 상대 전적이 표에서 줄 목록(RateRowList)으로 빠짐 · 55 = 65 M2 경기 목록이 표에서 카드(MatchCardList)로 빠짐 · 56 = 포지션 특성 [내 스쿼드](57 K12 — test_my_traits_…) · 55 = 스쿼드·이적 [이력](57 K4 — test_history_tab_… ) · 53~54 = 랭킹 추이 [보상] 두 표(57 K11 — test_top3_cards_and_reward_board_tab) · 52 = 선수로 구단주 찾기 [카드별·강화별 사용자](50단계 N30 — 채운 표는 test_card_owner_find_player_scope 가 확인) · 51 = 구단주 비교 [자리별](50단계 D1 — 채운 표는 test_compare_extra_tabs_… 가 잰다) · 50 = 성적 진단 [자리별 수준](50단계 C4 — 채운 표는 test_poslevel_… 가 확인) · 49 = 랭킹 추이 [예측 되짚기](50단계 B8 — 채운 표는 test_predict_check_tab_… 가 잰다) · 47~48 = 상대 전적 [상대 순위] 표 둘(2.9.1 N23)  # 13번째는 랭커와 비교(1.4.1) · 14~17 랭커 픽 셋 · 구단주 찾기 · 18~19 추천 둘(2.1.1) · 등급 체류(2.6.1)
+    assert len(tables) == 56, len(tables)   # 56 = 3.16.1 [점수·예측] 견주기 비교 요약 표(채운 표는 test_elo_compare_with_last_season_by_elapsed_day 가 잰다) · 55 = 122 ③ [점수·예측] 같은 OVR 구간별 표(채운 표는 test_122_squad_cmp_… 가 잰다) · 54 = 97 조각 3 [영입 전후] 포메이션 표 · [성적 진단 › 분포 대비] 표(채운 표는 test_97_formation_view_… · test_distcmp_tab_… 가 잰다) · 52 = 97 조각 2 [시즌 돌아보기] 지난 시즌 같은 시점 표(채운 표는 test_review_page_… 가 잰다) · 51 = 97 조각 1 [플레이 기록] 표 다섯(세션 구간 · 세션 목록 · 연패 셋)과 [경기 습관] 요일 표(채운 표는 test_playlog_tabs_… 가 잰다) · 45 = 88 [내 기록] 업적 표(채운 표는 test_records_page_… 가 잰다) · 44 = 87 V3 [강화 비용] 시도 횟수 표(채운 표는 test_enhance_page_shows_result 가 잰다) · 43 = 68 C6 [주간 시세] 표(채운 표는 test_68_price_week_tab_… 가 잰다) · 42 = 83 [강화 비용] 단계 표·금액 구간 표(채운 표는 test_enhance_page_shows_result 가 잰다) · 40 = 82 [영입 전후] 표 둘 · 38 = 77 B [팀컬러 랭킹] 표가 [상대 팀컬러] 줄 목록으로 합쳐짐 · 39 = 67 R4 [주간 요약] 넷(급상승·하루 최다 승·구단가치 끝·주차)·R6 [보상] 구단가치별이 줄 목록·막대로 빠짐 · 44 = 67 R3 [팀컬러 승률]·R10 랭커 픽 셋·[추천] 카드가 줄 목록으로 빠짐 · 49 = 67 R1·R7 [가성비]·[구단가치] 둘·[메타 변화] 둘이 줄 목록(MetricRowList)으로 빠짐 · 54 = 65 M4 상대 전적이 표에서 줄 목록(RateRowList)으로 빠짐 · 55 = 65 M2 경기 목록이 표에서 카드(MatchCardList)로 빠짐 · 56 = 포지션 특성 [내 스쿼드](57 K12 — test_my_traits_…) · 55 = 스쿼드·이적 [이력](57 K4 — test_history_tab_… ) · 53~54 = 랭킹 추이 [보상] 두 표(57 K11 — test_top3_cards_and_reward_board_tab) · 52 = 선수로 구단주 찾기 [카드별·강화별 사용자](50단계 N30 — 채운 표는 test_card_owner_find_player_scope 가 확인) · 51 = 구단주 비교 [자리별](50단계 D1 — 채운 표는 test_compare_extra_tabs_… 가 잰다) · 50 = 성적 진단 [자리별 수준](50단계 C4 — 채운 표는 test_poslevel_… 가 확인) · 49 = 랭킹 추이 [예측 되짚기](50단계 B8 — 채운 표는 test_predict_check_tab_… 가 잰다) · 47~48 = 상대 전적 [상대 순위] 표 둘(2.9.1 N23)  # 13번째는 랭커와 비교(1.4.1) · 14~17 랭커 픽 셋 · 구단주 찾기 · 18~19 추천 둘(2.1.1) · 등급 체류(2.6.1)
     #                                        · 20~21 랭킹 추이 [메타 변화] 팀컬러·포메이션(2.3.1)
     #                                        · 22~37 메타 분석 11 · 주간 요약 5 · 순위 변동 2 · 카드별 1(2.4.1 — 빈 표는
     #                                          여기서 안 재고 test_rank_meta_tabs_draw_and_fit 가 채워서 잰다)
@@ -9631,6 +9631,31 @@ def test_elo_chart_draws_current_season_with_cut_lines():
         _win._render_elo()
 
 
+def test_elo_compare_season_length_sources():
+    from datetime import date as _d, time as _tm
+    from types import SimpleNamespace as _NS
+    keep = _win._rank_seasons
+    st = _win._settings()
+    keep_notice = (st.value("season/end"), st.value("season/start"))
+    try:
+        st.remove("season/end")
+        st.remove("season/start")
+        today = _d.today()
+        start = today - timedelta(days=5)
+        # 최근 두 시즌 40일 — 공지가 없으면 추정 종료일(시작 + 40일)로 길이 40 · 추정
+        _win._rank_seasons = [sn.Season(91, "시즌 2", today - timedelta(days=45), start),
+                              sn.Season(90, "시즌 1", today - timedelta(days=85), today - timedelta(days=45))]
+        p = _NS(span=_NS(start=datetime.combine(start, _tm(config.SEASON_CUTOFF_H))))
+        assert _win._season_length(p) == (40, True), _win._season_length(p)
+        other = _NS(span=_NS(start=datetime.combine(start - timedelta(days=1), _tm(config.SEASON_CUTOFF_H))))
+        assert _win._season_length(other) == (None, False), "견주는 시즌과 다른 시즌의 길이를 썼다"
+        assert _win._season_length(None) == (None, False)
+    finally:
+        _win._rank_seasons = keep
+        for k, v in zip(("season/end", "season/start"), keep_notice):
+            st.remove(k) if v is None else st.setValue(k, v)
+
+
 def test_elo_compare_with_last_season_by_elapsed_day():
     from datetime import date as _d
     keep = (_win._rank_seasons, dict(_win._elo), config.WEB_DATA, config.RANK_COLLECT)
@@ -9691,21 +9716,43 @@ def test_elo_compare_with_last_season_by_elapsed_day():
         # 고른 구간 글 — 두 시즌 오르내림과 같은 날 평균 차이
         sp = _win.elo_span_shown
         assert (sp.lo, sp.hi, sp.cur, sp.prev, sp.pairs, sp.gap) == (2, 5, (2500.0, 2600.0), (2000.0, 2100.0), 2, 500.0), sp
-        t = _win.lb_elo_cmp.text()
-        assert "2~5일째" in t and "이번 시즌은 2,500점에서 2,600점으로 100점 올랐습니다." in t, t
-        assert "지난 시즌은 2,000점에서 2,100점으로 100점 올랐습니다." in t, t
-        assert "2일을 같은 날끼리 견주면 이번 시즌이 평균 500점 높습니다." in t, t
+        assert (sp.cur_rank, sp.prev_rank) == ((5000, 4000), (9000, 8000)), "구간 순위가 같은 기록의 순위가 아니다"
+
+        def cmp_rows():
+            tb = _win.tbl_elo_cmp
+            return [[tb.item(r, c).text() for c in range(tb.columnCount())] for r in range(tb.rowCount())]
+        assert _win.tbl_elo_cmp.isVisibleTo(_win)
+        # 시즌표의 마지막 시즌이 09-10 에 끝나 지금은 경과가 지난 시즌(40일)보다 길다 — 종료일을 몰라 진행률 줄이 없다
+        assert cmp_rows() == [
+            ["같은 일수(5일째)", "2,600.00점 · 4,000위", "2,100.00점 · 8,000위", "+500.00점 · 4,000위 앞섭니다"],
+            ["고른 구간(2~5일째)", "2,500 → 2,600점(+100) · 5,000 → 4,000위", "2,000 → 2,100점(+100) · 9,000 → 8,000위",
+             "같은 날 평균 +500점(2일)"]], cmp_rows()
+        assert _win.elo_pace_summary_shown.progress_why == "no_length"
+        # 공지 종료일이 있으면 진행률 줄 — 5일째 ÷ (09-10~09-30 20일) × 40일 = 10일째(지난 시즌 기록 없는 날)
+        st = _win._settings()
+        keep_notice = (st.value("season/end"), st.value("season/start"))
+        try:
+            st.setValue("season/end", "2026-09-30")
+            st.setValue("season/start", "2026-09-10")
+            _win._draw_elo_chart()
+            assert cmp_rows()[1] == ["같은 진행률(25%)", "5일째 2,600.00점 · 4,000위", "10일째 기록 없음", "—"], cmp_rows()
+            _check_elisions([_win.tbl_elo_cmp])        # 세 줄 다 찬 표 — 칸 글이 길어 1280 폭에서 먼저 잘린다
+        finally:
+            for k, v in zip(("season/end", "season/start"), keep_notice):
+                st.remove(k) if v is None else st.setValue(k, v)
+            _win._draw_elo_chart()
+        assert len(cmp_rows()) == 2
         # 구간을 넓히면(두 번 누르기와 같은 전체) 1일째부터 다시 그리고 글도 따라간다
         zc.set_span(0, 3)
         _app.processEvents()
         assert [x[0] for x in ch._points] == ["1일", "2일", "3일", "5일"] and _win.elo_span_shown.lo == 1
-        assert "이번 시즌은 2,450점에서 2,600점으로 150점 올랐습니다." in _win.lb_elo_cmp.text()
+        assert cmp_rows()[-1][0] == "고른 구간(1~5일째)" and cmp_rows()[-1][1].startswith("2,450 → 2,600점(+150)"), cmp_rows()
         zc.set_span(1, 3)
         _app.processEvents()
         assert not _win.zoom_elo.isVisibleTo(_win) and not _win.lb_elo_band.isVisibleTo(_win)
         t = _win.lb_elo_cmp.text()
         assert _win.lb_elo_cmp.isVisibleTo(_win)
-        assert "5일째 점수는 2,600.00점입니다. 지난 시즌 같은 날은 2,100.00점이었습니다(+500.00)." in t, t
+        assert "점수는 2,600.00" not in t, "표에 쓴 값을 글로 또 적었다"
         assert "8월 2일(2일째)부터" in t and "40일 동안" in t and "2,100.00점입니다" in t, t
         # 이번 시즌으로 돌아오면 날짜 축·컷이 돌아온다
         _win.seg_elo_cmp.buttons[0].click()

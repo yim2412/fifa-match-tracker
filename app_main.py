@@ -2255,20 +2255,11 @@ def season_title(start: datetime, known: bool) -> str:
 
 
 def elo_pace_text(p) -> str:
-    """[지난 시즌과 견주기] 위 글 — 오늘(마지막 기록 날) 점수 대 지난 시즌 같은 날 · 지난 시즌 저장 범위 · 지난 시즌 마지막 점수."""
+    """[지난 시즌과 견주기] 표 아래 글 — 지난 시즌 저장 범위 · 지난 시즌 마지막 점수(날마다 견준 값은 표 `elo_pace_rows`)."""
     if p is None:
         return "시즌표가 없어 시즌끼리 견줄 수 없습니다."
     lines = []
-    got = [(k, a, b) for k, a, b in p.curve if a is not None]
-    if got:
-        k, a, b = got[-1]
-        line = f"{k}일째 점수는 {a:,.2f}점입니다."
-        if b is not None:
-            line += f" 지난 시즌 같은 날은 {b:,.2f}점이었습니다({a - b:+,.2f})."
-        elif p.state == "ok":
-            line += " 지난 시즌 같은 날의 점수 기록은 없습니다."
-        lines.append(line)
-    else:
+    if not any(a is not None for _k, a, _b in p.curve):
         lines.append("이번 시즌 점수 기록이 아직 없습니다.")
     if p.state == "none":
         lines.append("견줄 지난 시즌이 시즌표에 없습니다.")
@@ -2298,25 +2289,57 @@ def prediction_line(pr) -> str:
     return text
 
 
-def elo_span_text(s) -> str:
-    """견주기 그래프 아래 막대로 고른 구간 — 두 시즌이 각각 얼마나 오르내렸나 · 같은 날끼리 평균 차이."""
-    if s is None:
-        return ""
+ELO_PACE_COLUMNS = ["견주는 기준", "이번 시즌", "지난 시즌", "차이"]
 
-    def move(pair) -> str:
-        a, b = pair
-        d = b - a
-        how = f"{d:,.0f}점 올랐습니다" if d > 0 else (f"{-d:,.0f}점 내렸습니다" if d < 0 else "그대로였습니다")
-        return f"{a:,.0f}점에서 {b:,.0f}점으로 {how}" if d else f"{a:,.0f}점 {how}"
-    head = f"<b>{s.lo}~{s.hi}일째</b>에"
-    lines = [f"{head} 이번 시즌은 {move(s.cur)}." if s.cur else f"{head} 이번 시즌 기록은 하루뿐이라 오르내림을 셀 수 없습니다."]
-    lines.append(f"지난 시즌은 {move(s.prev)}." if s.prev else "지난 시즌은 이 구간 기록이 하루 이하라 오르내림을 셀 수 없습니다.")
-    if s.pairs:
-        g = s.gap
-        word = (f"이번 시즌이 평균 {g:,.0f}점 높습니다" if g >= 0.5 else
-                f"이번 시즌이 평균 {-g:,.0f}점 낮습니다" if g <= -0.5 else "평균 차이가 거의 없습니다")
-        lines.append(f"두 시즌 모두 기록이 있는 {s.pairs}일을 같은 날끼리 견주면 {word}.")
-    return " ".join(lines)
+
+def _pace_cell(elo, rank, day: int | None = None) -> str:
+    """요약 표 한 칸 — 점수 · 순위(점수는 있는데 순위가 없으면 1만 위 밖). 기록이 없으면 "기록 없음"."""
+    if elo is None:
+        return "기록 없음" if day is None else f"{day}일째 기록 없음"
+    head = f"{day}일째 " if day is not None else ""
+    return f"{head}{elo:,.2f}점 · " + (f"{rank:,}위" if rank is not None else "1만 위 밖")
+
+
+def _rank_gap(cur, prev) -> str:
+    """순위 차 — 숫자가 작을수록 앞이다."""
+    d = prev - cur
+    return f"{d:,}위 앞섭니다" if d > 0 else (f"{-d:,}위 뒤집니다" if d < 0 else "순위가 같습니다")
+
+
+def _pace_gap(r) -> str:
+    if r.prev_elo is None:
+        return "—"
+    out = f"{r.elo - r.prev_elo:+,.2f}점"
+    if r.rank is not None and r.prev_rank is not None:
+        out += f" · {_rank_gap(r.rank, r.prev_rank)}"
+    return out
+
+
+def _span_move(pair, rank_pair) -> str:
+    if pair is None:
+        return "기록이 하루 이하"
+    a, b = pair
+    out = f"{a:,.0f} → {b:,.0f}점({b - a:+,.0f})"
+    if rank_pair is not None:
+        out += f" · {rank_pair[0]:,} → {rank_pair[1]:,}위"
+    return out
+
+
+def elo_pace_rows(s) -> list[list[str]]:
+    """[지난 시즌과 견주기] 비교 요약 표(`sessions.elo_pace_summary`) — 같은 일수 · 같은 진행률 · 고른 구간. 낼 줄이 없으면 빈 목록."""
+    rows = []
+    if s.same_day is not None:
+        r = s.same_day
+        rows.append([f"같은 일수({r.k}일째)", _pace_cell(r.elo, r.rank), _pace_cell(r.prev_elo, r.prev_rank), _pace_gap(r)])
+    if s.progress is not None:
+        r = s.progress
+        label = f"같은 진행률({r.share * 100:.0f}%{', 추정' if r.estimated else ''})"
+        rows.append([label, _pace_cell(r.elo, r.rank, r.k), _pace_cell(r.prev_elo, r.prev_rank, r.k_prev), _pace_gap(r)])
+    if s.span is not None:
+        sp = s.span
+        gap = f"같은 날 평균 {sp.gap:+,.0f}점({sp.pairs}일)" if sp.pairs else "—"
+        rows.append([f"고른 구간({sp.lo}~{sp.hi}일째)", _span_move(sp.cur, sp.cur_rank), _span_move(sp.prev, sp.prev_rank), gap])
+    return rows
 
 
 BAND_NOTE = "띠는 검색하거나 수집할 때 적은 값 사이입니다. 실제 하루 폭보다 좁을 수 있습니다."
@@ -5438,6 +5461,11 @@ class MainWindow(QMainWindow):
         self.lb_elo_note.setWordWrap(True)
         self.lb_elo_note.setStyleSheet(f"color: {T.TEXT_DIM};")
         ev.addWidget(self.lb_elo_note)
+        # 비교 요약 표(3.16.1) — 같은 일수 · 같은 진행률 · 고른 구간. 두 선 높이를 눈으로 재지 않게
+        self.tbl_elo_cmp = self._make_table(ELO_PACE_COLUMNS)
+        self.tbl_elo_cmp.setVisible(False)
+        ev.addWidget(self.tbl_elo_cmp)
+        self.elo_pace_summary_shown = None   # 테스트가 읽는다(표에 쓴 PaceSummary)
         self.lb_elo_cmp = QLabel("")
         self.lb_elo_cmp.setWordWrap(True)
         self.lb_elo_cmp.setStyleSheet(f"color: {T.TEXT};")
@@ -16892,7 +16920,9 @@ class MainWindow(QMainWindow):
         if not cmp:
             self.zoom_elo_cmp.setVisible(False)   # 견주기면 _draw_elo_compare 가 점 수로 정한다
             self.elo_span_shown = None
+            self.elo_pace_summary_shown = None
         self.lb_elo_cmp.setVisible(cmp)
+        self.tbl_elo_cmp.setVisible(cmp)
         self._draw_elo_chart()
 
     def _draw_elo_chart(self) -> None:
@@ -16955,7 +16985,13 @@ class MainWindow(QMainWindow):
         lo, hi = zb.span() if len(days) >= 3 else (0, max(len(days) - 1, 0))
         curve = days[lo:hi + 1]
         prev = [b for _k, _a, b in curve]
-        self.elo_span_shown = core.elo_pace_span(days, curve[0][0], curve[-1][0]) if len(curve) >= 2 else None
+        self.elo_span_shown = (core.elo_pace_span(days, curve[0][0], curve[-1][0], p.ranks if p else None)
+                               if len(curve) >= 2 else None)
+        length, estimated = self._season_length(p)
+        summary = core.elo_pace_summary(p, self.elo_span_shown, length, estimated)
+        self.elo_pace_summary_shown = summary
+        self._fill(self.tbl_elo_cmp, elo_pace_rows(summary), enable_sort=False)
+        self.tbl_elo_cmp.setVisible(bool(self.tbl_elo_cmp.rowCount()))
         if len(curve) >= 2:
             has_prev = any(b is not None for b in prev)
             vals = [a for _k, a, _b in curve] + [b for b in prev if b is not None]
@@ -16967,7 +17003,23 @@ class MainWindow(QMainWindow):
         else:
             self.elo_chart.set_data([])
             self.elo_chart.setVisible(False)
-        self.lb_elo_cmp.setText("<br>".join(x for x in (elo_pace_text(p), elo_span_text(self.elo_span_shown)) if x))
+        self.lb_elo_cmp.setText(elo_pace_text(p))
+
+    def _season_length(self, p) -> tuple[int | None, bool]:
+        """이번 시즌 길이(일)와 추정 여부 — 공지가 있으면 공지, 없으면 추정 중앙값(`season_end_estimate` · 주간 요약과 같은 값).
+        "곧 끝남"(경과가 최근 시즌보다 길다)이거나 추정의 시즌 시작이 견주기 시즌과 다르면 모른다(None)."""
+        if p is None:
+            return None, False
+        today = date.today()
+        e = core.season_end_estimate(self._rank_seasons, self._season_notice(), today)
+        if e.start is None or e.guess is None or e.start != p.span.start.date():
+            return None, False
+        if e.guess.source == "notice":
+            return (e.notice_end - e.start).days, False
+        left = e.days_left()
+        if e.guess.source != "estimate" or left is None:
+            return None, False
+        return (today + timedelta(days=left) - e.start).days, True
 
     def _render_team_value(self, data, start: datetime) -> None:
         """구단가치 일별(55 V1) — 점수 줄과 같이 적은 값(검색·따라가기). 점 2개 미만이면 그래프 대신 이유 한 줄."""

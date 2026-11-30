@@ -7,7 +7,7 @@
 | `play_time(sessions)` · `period_totals` | [플레이 기록 › 경기 시간] | "경기를 돌린 시간(추정)" — 앉아 있던 시간이 아니다 |
 | `match_context(details, ouid)` · `streak_break(matches, ctx)` | [플레이 기록 › 연패] | 연패 뒤 다음 판을 끊음(승) 대 이어짐으로 — 조건 셋 고정 |
 | `season_spans(seasons, now)` · `season_pace(…)` | [흐름 › 시즌 돌아보기] 맨 위 X1 줄·그래프 | 시즌 시작부터 경과 일수로 맞춘 지난 시즌 같은 시점과의 비교 |
-| `elo_pace(rows, spans, now)` · `elo_pace_span(curve, lo, hi)` | [승률 그래프 › 점수·예측] [지난 시즌과 견주기] | 고른 구간에서 두 시즌 오르내림·같은 날 평균 차이 · 경과 일수마다 이번·지난 시즌 점수(그날 마지막 값 · 하루 경계는 시즌 시작 시각) · 점수는 그날 값이라 지난 시즌 기록이 중간부터만 있어도 그린다(`prev_from`) |
+| `elo_pace(rows, spans, now)` · `elo_pace_span(curve, lo, hi, ranks)` · `elo_pace_summary(p, span, season_days, estimated)` | [승률 그래프 › 점수·예측] [지난 시즌과 견주기] | 고른 구간에서 두 시즌 오르내림·같은 날 평균 차이 · 경과 일수마다 이번·지난 시즌 점수(그날 마지막 값 · 하루 경계는 시즌 시작 시각) · 점수는 그날 값이라 지난 시즌 기록이 중간부터만 있어도 그린다(`prev_from`) |
 | `season_review(…)` · `top_scorer(…)` | 〃 카드 열둘 | 고른 시즌 한 장 — 늘 저장된 경기에서 그때그때 계산(얼리지 않는다 · U7) |
 | `streak_note(matches, ctx, now)` | 대시보드 머리 칸 한 줄(Y1) | 지금 `Y1_MIN_LOSS` 연패 이상이고 마지막 경기가 `Y1_RECENT_H` 시간 안일 때만 |
 
@@ -466,6 +466,24 @@ class EloPace:
     prev_from_date: date | None = None
     prev_final: float | None = None     # 지난 시즌 마지막 점수 기록
     prev_days: int | None = None        # 지난 시즌 길이(일)
+    ranks: list = field(default_factory=list)   # [(날 k, 이번 순위 | None, 지난 시즌 같은 날 순위 | None)] — curve 와 같은 날 · 같은 기록
+    prev_by_day: dict = field(default_factory=dict)   # 지난 시즌 전체 {날 k: (점수, 순위 | None)} — 진행률 칸은 이번 경과일 뒤 날도 본다
+
+
+def _rank_marks(rows: list[dict] | None) -> list[tuple[datetime, int | None]]:
+    """내 점수 기록 → (시각, 순위) 시각 순. `_elo_marks` 와 같은 줄만(점수가 있는 줄) · 순위가 없거나 0 이하면 None(1만 위 밖)."""
+    out = []
+    for r in rows or []:
+        try:
+            t = datetime.fromisoformat(r["taken_at"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if not isinstance(r.get("elo"), (int, float)):
+            continue
+        rank = r.get("rank")
+        out.append((t, int(rank) if isinstance(rank, (int, float)) and rank > 0 else None))
+    out.sort(key=lambda x: x[0])
+    return out
 
 
 def _daily_marks(marks: list, start: datetime, end: datetime | None) -> dict[int, float]:
@@ -487,14 +505,19 @@ def elo_pace(elo_rows: list[dict] | None, spans: list[SeasonSpan], now: datetime
     hi = span.end if span.end is not None else now
     days = max(math.ceil((hi - span.start).total_seconds() / 86400), 1)
     marks = _elo_marks(elo_rows)
+    rmarks = _rank_marks(elo_rows)
     cur = _daily_marks(marks, span.start, span.end)
+    cur_r = _daily_marks(rmarks, span.start, span.end)
     prev_span = spans[1] if len(spans) > 1 else None
     out = EloPace(span, prev_span, days)
     prev: dict[int, float] = {}
+    prev_r: dict[int, int | None] = {}
     if prev_span is None:
         out.state = "none"
     else:
         prev = _daily_marks(marks, prev_span.start, prev_span.end)
+        prev_r = _daily_marks(rmarks, prev_span.start, prev_span.end)
+        out.prev_by_day = {k: (v, prev_r.get(k)) for k, v in prev.items()}
         if prev_span.end is not None:
             out.prev_days = round((prev_span.end - prev_span.start).total_seconds() / 86400)
         if not prev:
@@ -504,6 +527,7 @@ def elo_pace(elo_rows: list[dict] | None, spans: list[SeasonSpan], now: datetime
             out.prev_from_date = (prev_span.start + timedelta(days=out.prev_from - 1)).date()
             out.prev_final = prev[max(prev)]
     out.curve = [(k, cur.get(k), prev.get(k)) for k in range(1, days + 1)]
+    out.ranks = [(k, cur_r.get(k), prev_r.get(k)) for k in range(1, days + 1)]
     return out
 
 
@@ -515,9 +539,16 @@ class EloSpan:
     prev: tuple[float, float] | None = None  # 지난 시즌 같은 구간 (첫, 마지막)
     gap: float | None = None                 # 같은 날끼리(둘 다 기록이 있는 날) 이번 − 지난 평균
     pairs: int = 0                           # 그 날 수
+    cur_rank: tuple[int, int] | None = None  # 이번 시즌 구간 (첫, 마지막) 순위 — 1만 위 안 기록이 둘 이상일 때만
+    prev_rank: tuple[int, int] | None = None
 
 
-def elo_pace_span(curve: list, lo: int, hi: int) -> EloSpan:
+def _ends(vals: list):
+    got = [v for v in vals if v is not None]
+    return (got[0], got[-1]) if len(got) >= 2 else None
+
+
+def elo_pace_span(curve: list, lo: int, hi: int, ranks: list | None = None) -> EloSpan:
     """`EloPace.curve` 의 날 lo~hi(양끝 포함) 를 두 시즌이 각각 얼마나 오르내렸나 · 같은 날끼리 평균 차이로.
     오르내림은 구간 안 첫 기록과 마지막 기록 — 시즌마다 기록이 있는 날이 달라 양끝 날이 다를 수 있다."""
     rows = [(k, a, b) for k, a, b in curve if lo <= k <= hi]
@@ -531,6 +562,60 @@ def elo_pace_span(curve: list, lo: int, hi: int) -> EloSpan:
     both = [a - b for _k, a, b in rows if a is not None and b is not None]
     if both:
         out.gap, out.pairs = sum(both) / len(both), len(both)
+    rr = [(k, a, b) for k, a, b in (ranks or []) if lo <= k <= hi]
+    out.cur_rank = _ends([a for _k, a, _b in rr])
+    out.prev_rank = _ends([b for _k, _a, b in rr])
+    return out
+
+
+@dataclass
+class PaceRow:
+    """비교 요약 표 한 줄 — 이번 시즌 k 일째 대 지난 시즌 k_prev 일째. 기록이 없는 쪽은 None."""
+    kind: str                                # same_day · progress
+    k: int
+    k_prev: int
+    elo: float
+    rank: int | None = None
+    prev_elo: float | None = None
+    prev_rank: int | None = None
+    share: float | None = None               # progress — 이번 시즌 진행률(0~1)
+    estimated: bool = False                  # progress — 이번 시즌 길이가 추정
+
+
+@dataclass
+class PaceSummary:
+    same_day: PaceRow | None = None          # 마지막 기록 날 대 지난 시즌 같은 일수
+    progress: PaceRow | None = None          # 같은 진행률 — 못 내면 None(까닭은 progress_why)
+    progress_why: str = ""                   # no_length(이번 시즌 길이 모름) · no_prev(지난 시즌 길이 모름)
+    span: EloSpan | None = None              # 고른 구간 — elo_pace_span 그대로
+
+
+def elo_pace_summary(p: EloPace | None, span: EloSpan | None, season_days: int | None,
+                     estimated: bool = False) -> PaceSummary:
+    """[지난 시즌과 견주기] 비교 요약 — 같은 일수 · 같은 진행률 · 고른 구간.
+    진행률 = 이번 시즌 마지막 기록 날 k ÷ 이번 시즌 길이(공지 · 없으면 추정 — `estimated`). 지난 시즌 길이에 곱해 반올림한 날과
+    견준다. 두 시즌 길이가 다르면 같은 일수로는 막판끼리 못 견준다(11-30: 56일 대 49일 · 사용자 제안).
+    그날 기록이 없으면 그 칸만 비운다(가까운 날로 메우지 않는다 — 같은 일수 칸과 같은 규칙)."""
+    out = PaceSummary(span=span)
+    if p is None:
+        return out
+    got = [(k, a) for k, a, _b in p.curve if a is not None]
+    if not got:
+        return out
+    k, a = got[-1]
+    rank = dict((kk, r) for kk, r, _rb in p.ranks).get(k)
+    b, rb = p.prev_by_day.get(k, (None, None))
+    out.same_day = PaceRow("same_day", k, k, a, rank, b, rb)
+    if not season_days or season_days <= 0:
+        out.progress_why = "no_length"
+        return out
+    if p.prev_days is None:
+        out.progress_why = "no_prev"
+        return out
+    share = min(k / season_days, 1.0)
+    kp = min(max(round(share * p.prev_days), 1), p.prev_days)
+    b, rb = p.prev_by_day.get(kp, (None, None))
+    out.progress = PaceRow("progress", k, kp, a, rank, b, rb, share, estimated)
     return out
 
 
