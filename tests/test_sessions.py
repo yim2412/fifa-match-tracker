@@ -662,6 +662,30 @@ def test_elo_pace_summary_same_day_and_progress_by_hand():
     assert ss.elo_pace_summary(None, None, 56).same_day is None
 
 
+def test_elo_milestones_first_reach_by_hand():
+    sp = ss.season_spans([S_A, S_B], NOW)                       # 이번 4일째까지 · 지난 시즌 B 49일
+    rows = [_er(9, 10, 9, 0, 1000.0, 5000),                     # B 1일째
+            _er(9, 12, 9, 0, 1120.0, 4000),                     # B 3일째 — 1,100 첫 도달
+            _er(9, 13, 9, 0, 1050.0, 4500),                     # B 4일째 — 내려갔다(1,100 을 다시 세지 않는다)
+            _er(9, 20, 9, 0, 1210.0, 3000),                     # B 11일째 — 1,200 첫 도달(이번 경과 4일 뒤 날도 본다)
+            _er(10, 29, 9, 0, 990.0, 9000),                     # 이번 1일째
+            _er(10, 30, 9, 0, 1101.0, 6000)]                    # 이번 2일째 — 1,000·1,100 첫 도달
+    ms = ss.elo_milestones(ss.elo_pace(rows, sp, NOW), 100)
+    got = [(m.score, m.cur, m.cur_before, m.prev, m.prev_before, m.gap) for m in ms]
+    assert got == [(1200, None, False, 11, False, None),         # 이번은 아직 · 높은 점수부터
+                   (1100, 2, False, 3, False, -1),               # 이번이 하루 빠르다
+                   (1000, 2, False, 1, False, 1)], got           # 990 은 1,000 미만 — 1일째가 아니다
+    # 지난 시즌 기록이 25일째부터면 그 첫 기록이 넘는 점수는 "그 전에 닿았을 수 있다" — 날을 지어내지 않는다
+    late = [_er(10, 4, 10, 0, 1200.0, 3000), _er(10, 6, 10, 0, 1310.0, 2000), _er(10, 29, 9, 0, 900.0, 9000)]
+    ms = ss.elo_milestones(ss.elo_pace(late, sp, NOW), 100)
+    by = {m.score: m for m in ms}
+    assert (by[1300].prev, by[1300].prev_before) == (27, False), by[1300]
+    assert (by[1200].prev, by[1200].prev_before, by[1200].gap) == (25, True, None), by[1200]
+    assert (by[900].cur, by[900].cur_before) == (1, False), "1일째 첫 기록을 '그 전' 으로 적었다"
+    assert ss.elo_milestones(None) == [] and ss.elo_milestones(ss.elo_pace([], sp, NOW)) == []
+    assert ss.elo_milestones(ss.elo_pace([_er(10, 29, 9, 0, 950.0, 1)], sp, NOW), 100) == [], "100 배수가 범위에 없는데 줄을 만들었다"
+
+
 def test_elo_pace_states_none_and_empty():
     rows = [_e(10, 30, 9, 0, 900.0)]
     assert ss.elo_pace(rows, [], NOW) is None                   # 시즌표가 없다

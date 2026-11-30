@@ -569,6 +569,52 @@ def elo_pace_span(curve: list, lo: int, hi: int, ranks: list | None = None) -> E
 
 
 @dataclass
+class Milestone:
+    """점수별 도달 한 줄 — score 점에 처음 닿은 날 k. before 면 기록이 그날부터라 그 전에 이미 닿았을 수 있다(실제 날을 모른다)."""
+    score: int
+    cur: int | None = None                   # None — 이번 시즌은 아직
+    cur_before: bool = False
+    prev: int | None = None                  # None — 지난 시즌은 끝까지 못 닿음(또는 기록 없음)
+    prev_before: bool = False
+
+    @property
+    def gap(self) -> int | None:
+        """이번 − 지난(일) — 양수면 이번 시즌이 늦다. 한쪽이라도 모르거나 기록 전이면 None."""
+        if self.cur is None or self.prev is None or self.cur_before or self.prev_before:
+            return None
+        return self.cur - self.prev
+
+
+def _first_reach(days: dict[int, float], score: float) -> tuple[int | None, bool]:
+    """{날 k: 점수} 에서 score 이상인 첫 날 · 그 날이 기록 첫 날이고 1일째가 아니면 before(그 전에 닿았을 수 있다)."""
+    if not days:
+        return None, False
+    first = min(days)
+    k = next((kk for kk in sorted(days) if days[kk] >= score), None)
+    return k, (k is not None and k == first and first > 1)
+
+
+def elo_milestones(p: EloPace | None, step: int = config.ELO_MILESTONE_STEP) -> list[Milestone]:
+    """[점수별 도달] — step 점마다 두 시즌이 처음 닿은 날(높은 점수부터). 점수는 두 시즌 기록 안 step 배수만.
+    지난 시즌은 시즌 전체(`prev_by_day`) · 이번 시즌은 오늘까지. 머문 날 수가 아니라 처음 닿은 날 — 하루에도 수십 점
+    오르내려 구간을 들락날락한다(11-30 사용자 "점수 달성")."""
+    if p is None:
+        return []
+    cur = {k: a for k, a, _b in p.curve if a is not None}
+    prev = {k: v for k, (v, _r) in p.prev_by_day.items()}
+    vals = list(cur.values()) + list(prev.values())
+    if not vals:
+        return []
+    lo, hi = math.ceil(min(vals) / step) * step, math.floor(max(vals) / step) * step
+    out = []
+    for s in range(hi, lo - 1, -step):
+        ck, cb = _first_reach(cur, s)
+        pk, pb = _first_reach(prev, s)
+        out.append(Milestone(s, ck, cb, pk, pb))
+    return out
+
+
+@dataclass
 class PaceRow:
     """비교 요약 표 한 줄 — 이번 시즌 k 일째 대 지난 시즌 k_prev 일째. 기록이 없는 쪽은 None."""
     kind: str                                # same_day · progress

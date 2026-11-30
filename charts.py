@@ -240,6 +240,29 @@ class Axis:
 
 PCT_AXIS =Axis(0, 100, (0, 50, 100), "{:.1f}%", "승률", "{:.0f}%")
 
+# 순위 축 눈금 간격 후보(위) — 1만 위 안 순위라 100 부터
+RANK_GRID_STEPS = (100, 200, 500, 1000, 2000, 2500, 5000)
+
+
+@dataclass(frozen=True)
+class RankAxis(Axis):
+    """순위를 본 선으로 그리는 축(3.16.1 점수 견주기 [순위]) — 값은 −순위로 넣는다. 그러면 1위가 위로 가고
+    최고·최저 표시(가장 높은 순위 = 가장 큰 값)와 눈금선이 그래프 코드를 안 바꾸고 맞는다. 글자만 "1,234위"로 되돌린다.
+    0 눈금은 "1위"로 적는다(1만 위 안 순위라 0 과 1 의 차이는 그림에서 안 보인다)."""
+
+    def text(self, v: float) -> str:
+        return f"{max(1, round(-v)):,}위"
+
+    def tick_text(self, v: float) -> str:
+        return self.text(v)
+
+    @staticmethod
+    def fit(ranks) -> "RankAxis":
+        """순위 목록(None 은 뺀다) → −순위 값을 덮는 축. 위 끝은 0(1위) 을 넘지 않는다."""
+        a = Axis.fit_grid([-r for r in ranks if r is not None], steps=RANK_GRID_STEPS, name="순위")
+        hi = min(a.hi, 0)
+        return RankAxis(a.lo, hi, tuple(t for t in a.ticks if t <= hi), "{}", "순위")
+
 
 class AreaTrendChart(_Chart):
     """추이 — 부드러운 곡선(채움 없음 · 3.1.1 66 G0). 기본은 승률(0~100%).

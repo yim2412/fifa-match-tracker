@@ -2325,6 +2325,27 @@ def _span_move(pair, rank_pair) -> str:
     return out
 
 
+ELO_REACH_COLUMNS = ["점수", "이번 시즌", "지난 시즌", "차이"]
+
+
+def _reach_cell(k, before: bool, missing: str) -> str:
+    if k is None:
+        return missing
+    return f"{k}일째 이전" if before else f"{k}일째"
+
+
+def elo_reach_rows(ms, prev_known: bool = True) -> list[list[str]]:
+    """[점수별 도달] 표(`sessions.elo_milestones`) — 높은 점수부터. 기록이 그날부터라 실제 날을 모르면 "N일째 이전".
+    지난 시즌 기록이 아예 없으면(prev_known 거짓) "닿지 못함" 이 아니라 "기록 없음"."""
+    rows = []
+    for m in ms:
+        g = m.gap
+        gap = "—" if g is None else (f"{g}일 늦습니다" if g > 0 else f"{-g}일 빠릅니다" if g < 0 else "같은 날입니다")
+        rows.append([f"{m.score:,}점", _reach_cell(m.cur, m.cur_before, "아직"),
+                     _reach_cell(m.prev, m.prev_before, "닿지 못함" if prev_known else "기록 없음"), gap])
+    return rows
+
+
 def elo_pace_rows(s) -> list[list[str]]:
     """[지난 시즌과 견주기] 비교 요약 표(`sessions.elo_pace_summary`) — 같은 일수 · 같은 진행률 · 고른 구간. 낼 줄이 없으면 빈 목록."""
     rows = []
@@ -5432,6 +5453,9 @@ class MainWindow(QMainWindow):
         v.addWidget(self.gb_sc)
         return w
 
+    ELO_VIEWS = ("점수", "구간 시작 대비", "순위", "점수별 도달")   # 견주기 보기 칩(3.16.1) — 순서가 곧 번호
+    ELO_VIEW_KEY = "elo/cmp_view"
+
     def _build_elo_tab(self) -> QWidget:
         """승률 그래프 [점수·예측] 탭 — ELO(랭킹 점수) 지금 시즌만(시즌 필터와 무관). 읽기는 EloLoader,
         그리기는 _render_elo 가 들고 있는 값으로."""
@@ -5473,9 +5497,25 @@ class MainWindow(QMainWindow):
         ev.addWidget(self.lb_elo_cmp)
         self.elo_pace_shown = None   # 테스트가 읽는다(견주기 모드에서 그린 EloPace)
         self.elo_span_shown = None   # 〃 고른 구간의 EloSpan
+        # 견주기 보기(3.16.1 조각 2) — 견주기 모드에서만 보인다 · 고른 칸은 다음에 켤 때도
+        try:
+            view = int(self._settings().value(self.ELO_VIEW_KEY, 0))
+        except (TypeError, ValueError):
+            view = 0
+        self.seg_elo_view = Segmented(list(self.ELO_VIEWS), view if 0 <= view < len(self.ELO_VIEWS) else 0)
+        self.seg_elo_view.changed.connect(self._on_elo_view_changed)
+        self.seg_elo_view.setVisible(False)
+        vrow = QHBoxLayout()
+        vrow.addWidget(self.seg_elo_view)
+        vrow.addStretch(1)
+        ev.addLayout(vrow)
         self.elo_chart = charts.AreaTrendChart()
         self.elo_chart.setMinimumHeight(config.ELO_CHART_MIN_H)   # 3.16.1 — 두 시즌 선을 가르기 쉽게 크게
         ev.addWidget(self.elo_chart)
+        self.tbl_elo_reach = self._make_table(ELO_REACH_COLUMNS)   # [점수별 도달] — 그래프 자리에
+        self.tbl_elo_reach.setVisible(False)
+        ev.addWidget(self.tbl_elo_reach)
+        self.elo_milestones_shown = None   # 테스트가 읽는다
         self.lb_elo_band = self._note_label()
         self.lb_elo_band.setText(BAND_NOTE)
         ev.addWidget(self.lb_elo_band)
@@ -16921,6 +16961,8 @@ class MainWindow(QMainWindow):
             self.zoom_elo_cmp.setVisible(False)   # 견주기면 _draw_elo_compare 가 점 수로 정한다
             self.elo_span_shown = None
             self.elo_pace_summary_shown = None
+            self.tbl_elo_reach.setVisible(False)
+        self.seg_elo_view.setVisible(cmp)
         self.lb_elo_cmp.setVisible(cmp)
         self.tbl_elo_cmp.setVisible(cmp)
         self._draw_elo_chart()
@@ -16984,7 +17026,6 @@ class MainWindow(QMainWindow):
         zb.setVisible(len(days) >= 3)
         lo, hi = zb.span() if len(days) >= 3 else (0, max(len(days) - 1, 0))
         curve = days[lo:hi + 1]
-        prev = [b for _k, _a, b in curve]
         self.elo_span_shown = (core.elo_pace_span(days, curve[0][0], curve[-1][0], p.ranks if p else None)
                                if len(curve) >= 2 else None)
         length, estimated = self._season_length(p)
@@ -16992,18 +17033,61 @@ class MainWindow(QMainWindow):
         self.elo_pace_summary_shown = summary
         self._fill(self.tbl_elo_cmp, elo_pace_rows(summary), enable_sort=False)
         self.tbl_elo_cmp.setVisible(bool(self.tbl_elo_cmp.rowCount()))
-        if len(curve) >= 2:
-            has_prev = any(b is not None for b in prev)
-            vals = [a for _k, a, _b in curve] + [b for b in prev if b is not None]
-            legend = [("이번 시즌", T.CHART_LINE, False)] + ([("지난 시즌", T.CHART_PREV, True)] if has_prev else [])
-            self.elo_chart.set_data([(f"{k}일", a, None) for k, a, _b in curve], axis=charts.Axis.fit_grid(vals), avg=False,
-                                    ma=prev if has_prev else None, ma_name="지난 시즌", legend=legend,
-                                    headline=f"{curve[-1][1]:,.2f}", ma_color=T.CHART_PREV, ma_dashed=True)
-            self.elo_chart.setVisible(True)
-        else:
+        view = self.seg_elo_view.current()
+        reach = view == self.ELO_VIEWS.index("점수별 도달")
+        self.tbl_elo_reach.setVisible(reach)
+        if reach:                            # 그래프 대신 표 — 시즌 전체라 구간 막대도 숨긴다
+            ms = core.elo_milestones(p)
+            self.elo_milestones_shown = ms
+            self._fill(self.tbl_elo_reach, elo_reach_rows(ms, bool(p and p.prev_by_day)), enable_sort=False)
+            self.tbl_elo_reach.setVisible(bool(ms))
+            zb.setVisible(False)
             self.elo_chart.set_data([])
             self.elo_chart.setVisible(False)
+        else:
+            self.elo_milestones_shown = None
+            self._draw_elo_compare_chart(view, curve, p)
         self.lb_elo_cmp.setText(elo_pace_text(p))
+
+    def _on_elo_view_changed(self, i: int) -> None:
+        self._settings().setValue(self.ELO_VIEW_KEY, i)
+        self._draw_elo_chart()
+
+    def _draw_elo_compare_chart(self, view: int, curve: list, p) -> None:
+        """견주기 그래프 — [점수] 그날 점수 · [구간 시작 대비] 두 시즌 다 구간 첫 기록을 0 으로 · [순위] 두 시즌 순위(1위가 위).
+        curve 는 고른 구간 안 이번 시즌 기록이 있는 날 [(k, 이번, 지난)]. 점이 둘 미만이면 그래프를 숨긴다."""
+        name = self.ELO_VIEWS[view]
+        baseline = None
+        if name == "순위":
+            ranks = dict((k, (r, rb)) for k, r, rb in (p.ranks if p else []))
+            got = [(k, ranks.get(k, (None, None))) for k, _a, _b in curve]
+            got = [(k, r, rb) for k, (r, rb) in got if r is not None]   # 1만 위 밖인 날은 본 선에서 뺀다
+            pts = [(f"{k}일", -r, None) for k, r, _rb in got]
+            prev = [-rb if rb is not None else None for _k, _r, rb in got]
+            axis = charts.RankAxis.fit([r for _k, r, _rb in got] + [rb for _k, _r, rb in got])
+            head = f"{got[-1][1]:,}위" if got else ""
+        elif name == "구간 시작 대비":
+            base = curve[0][1] if curve else 0.0
+            pbase = next((b for _k, _a, b in curve if b is not None), None)
+            pts = [(f"{k}일", a - base, None) for k, a, _b in curve]
+            prev = [b - pbase if b is not None and pbase is not None else None for _k, _a, b in curve]
+            axis = charts.Axis.fit_grid([v for _x, v, _g in pts] + [v for v in prev if v is not None], fmt="{:+,.0f}")
+            head = f"{pts[-1][1]:+,.0f}점" if pts else ""
+            baseline = 0                    # 두 시즌의 출발점 — 눈금이면 진한 격자선
+        else:
+            pts = [(f"{k}일", a, None) for k, a, _b in curve]
+            prev = [b for _k, _a, b in curve]
+            axis = charts.Axis.fit_grid([v for _x, v, _g in pts] + [v for v in prev if v is not None])
+            head = f"{curve[-1][1]:,.2f}" if curve else ""
+        if len(pts) < 2:
+            self.elo_chart.set_data([])
+            self.elo_chart.setVisible(False)
+            return
+        has_prev = any(b is not None for b in prev)
+        legend = [("이번 시즌", T.CHART_LINE, False)] + ([("지난 시즌", T.CHART_PREV, True)] if has_prev else [])
+        self.elo_chart.set_data(pts, axis=axis, avg=False, ma=prev if has_prev else None, ma_name="지난 시즌",
+                                legend=legend, headline=head, ma_color=T.CHART_PREV, ma_dashed=True, baseline=baseline)
+        self.elo_chart.setVisible(True)
 
     def _season_length(self, p) -> tuple[int | None, bool]:
         """이번 시즌 길이(일)와 추정 여부 — 공지가 있으면 공지, 없으면 추정 중앙값(`season_end_estimate` · 주간 요약과 같은 값).

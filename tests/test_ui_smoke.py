@@ -1387,7 +1387,7 @@ def test_no_table_elides_at_min_or_default_size():
     import widgets
     # 메인 창의 표만 — 대화상자 안의 표(포지션 선수 · 선수 카드 [랭커 기록])는 열 때 생기고 앞 테스트가 열어 둔다
     tables = [t for t in _win.findChildren(widgets.FitTableWidget) if t.window() is _win]
-    assert len(tables) == 56, len(tables)   # 56 = 3.16.1 [점수·예측] 견주기 비교 요약 표(채운 표는 test_elo_compare_with_last_season_by_elapsed_day 가 잰다) · 55 = 122 ③ [점수·예측] 같은 OVR 구간별 표(채운 표는 test_122_squad_cmp_… 가 잰다) · 54 = 97 조각 3 [영입 전후] 포메이션 표 · [성적 진단 › 분포 대비] 표(채운 표는 test_97_formation_view_… · test_distcmp_tab_… 가 잰다) · 52 = 97 조각 2 [시즌 돌아보기] 지난 시즌 같은 시점 표(채운 표는 test_review_page_… 가 잰다) · 51 = 97 조각 1 [플레이 기록] 표 다섯(세션 구간 · 세션 목록 · 연패 셋)과 [경기 습관] 요일 표(채운 표는 test_playlog_tabs_… 가 잰다) · 45 = 88 [내 기록] 업적 표(채운 표는 test_records_page_… 가 잰다) · 44 = 87 V3 [강화 비용] 시도 횟수 표(채운 표는 test_enhance_page_shows_result 가 잰다) · 43 = 68 C6 [주간 시세] 표(채운 표는 test_68_price_week_tab_… 가 잰다) · 42 = 83 [강화 비용] 단계 표·금액 구간 표(채운 표는 test_enhance_page_shows_result 가 잰다) · 40 = 82 [영입 전후] 표 둘 · 38 = 77 B [팀컬러 랭킹] 표가 [상대 팀컬러] 줄 목록으로 합쳐짐 · 39 = 67 R4 [주간 요약] 넷(급상승·하루 최다 승·구단가치 끝·주차)·R6 [보상] 구단가치별이 줄 목록·막대로 빠짐 · 44 = 67 R3 [팀컬러 승률]·R10 랭커 픽 셋·[추천] 카드가 줄 목록으로 빠짐 · 49 = 67 R1·R7 [가성비]·[구단가치] 둘·[메타 변화] 둘이 줄 목록(MetricRowList)으로 빠짐 · 54 = 65 M4 상대 전적이 표에서 줄 목록(RateRowList)으로 빠짐 · 55 = 65 M2 경기 목록이 표에서 카드(MatchCardList)로 빠짐 · 56 = 포지션 특성 [내 스쿼드](57 K12 — test_my_traits_…) · 55 = 스쿼드·이적 [이력](57 K4 — test_history_tab_… ) · 53~54 = 랭킹 추이 [보상] 두 표(57 K11 — test_top3_cards_and_reward_board_tab) · 52 = 선수로 구단주 찾기 [카드별·강화별 사용자](50단계 N30 — 채운 표는 test_card_owner_find_player_scope 가 확인) · 51 = 구단주 비교 [자리별](50단계 D1 — 채운 표는 test_compare_extra_tabs_… 가 잰다) · 50 = 성적 진단 [자리별 수준](50단계 C4 — 채운 표는 test_poslevel_… 가 확인) · 49 = 랭킹 추이 [예측 되짚기](50단계 B8 — 채운 표는 test_predict_check_tab_… 가 잰다) · 47~48 = 상대 전적 [상대 순위] 표 둘(2.9.1 N23)  # 13번째는 랭커와 비교(1.4.1) · 14~17 랭커 픽 셋 · 구단주 찾기 · 18~19 추천 둘(2.1.1) · 등급 체류(2.6.1)
+    assert len(tables) == 57, len(tables)   # 57 = 3.16.1 조각 2 [점수별 도달] 표(채운 표는 test_elo_compare_with_last_season_by_elapsed_day 가 잰다) · 56 = 3.16.1 [점수·예측] 견주기 비교 요약 표(채운 표는 test_elo_compare_with_last_season_by_elapsed_day 가 잰다) · 55 = 122 ③ [점수·예측] 같은 OVR 구간별 표(채운 표는 test_122_squad_cmp_… 가 잰다) · 54 = 97 조각 3 [영입 전후] 포메이션 표 · [성적 진단 › 분포 대비] 표(채운 표는 test_97_formation_view_… · test_distcmp_tab_… 가 잰다) · 52 = 97 조각 2 [시즌 돌아보기] 지난 시즌 같은 시점 표(채운 표는 test_review_page_… 가 잰다) · 51 = 97 조각 1 [플레이 기록] 표 다섯(세션 구간 · 세션 목록 · 연패 셋)과 [경기 습관] 요일 표(채운 표는 test_playlog_tabs_… 가 잰다) · 45 = 88 [내 기록] 업적 표(채운 표는 test_records_page_… 가 잰다) · 44 = 87 V3 [강화 비용] 시도 횟수 표(채운 표는 test_enhance_page_shows_result 가 잰다) · 43 = 68 C6 [주간 시세] 표(채운 표는 test_68_price_week_tab_… 가 잰다) · 42 = 83 [강화 비용] 단계 표·금액 구간 표(채운 표는 test_enhance_page_shows_result 가 잰다) · 40 = 82 [영입 전후] 표 둘 · 38 = 77 B [팀컬러 랭킹] 표가 [상대 팀컬러] 줄 목록으로 합쳐짐 · 39 = 67 R4 [주간 요약] 넷(급상승·하루 최다 승·구단가치 끝·주차)·R6 [보상] 구단가치별이 줄 목록·막대로 빠짐 · 44 = 67 R3 [팀컬러 승률]·R10 랭커 픽 셋·[추천] 카드가 줄 목록으로 빠짐 · 49 = 67 R1·R7 [가성비]·[구단가치] 둘·[메타 변화] 둘이 줄 목록(MetricRowList)으로 빠짐 · 54 = 65 M4 상대 전적이 표에서 줄 목록(RateRowList)으로 빠짐 · 55 = 65 M2 경기 목록이 표에서 카드(MatchCardList)로 빠짐 · 56 = 포지션 특성 [내 스쿼드](57 K12 — test_my_traits_…) · 55 = 스쿼드·이적 [이력](57 K4 — test_history_tab_… ) · 53~54 = 랭킹 추이 [보상] 두 표(57 K11 — test_top3_cards_and_reward_board_tab) · 52 = 선수로 구단주 찾기 [카드별·강화별 사용자](50단계 N30 — 채운 표는 test_card_owner_find_player_scope 가 확인) · 51 = 구단주 비교 [자리별](50단계 D1 — 채운 표는 test_compare_extra_tabs_… 가 잰다) · 50 = 성적 진단 [자리별 수준](50단계 C4 — 채운 표는 test_poslevel_… 가 확인) · 49 = 랭킹 추이 [예측 되짚기](50단계 B8 — 채운 표는 test_predict_check_tab_… 가 잰다) · 47~48 = 상대 전적 [상대 순위] 표 둘(2.9.1 N23)  # 13번째는 랭커와 비교(1.4.1) · 14~17 랭커 픽 셋 · 구단주 찾기 · 18~19 추천 둘(2.1.1) · 등급 체류(2.6.1)
     #                                        · 20~21 랭킹 추이 [메타 변화] 팀컬러·포메이션(2.3.1)
     #                                        · 22~37 메타 분석 11 · 주간 요약 5 · 순위 변동 2 · 카드별 1(2.4.1 — 빈 표는
     #                                          여기서 안 재고 test_rank_meta_tabs_draw_and_fit 가 채워서 잰다)
@@ -9756,10 +9756,50 @@ def test_elo_compare_with_last_season_by_elapsed_day():
         assert _win.lb_elo_cmp.isVisibleTo(_win)
         assert "점수는 2,600.00" not in t, "표에 쓴 값을 글로 또 적었다"
         assert "8월 2일(2일째)부터" in t and "40일 동안" in t and "2,100.00점입니다" in t, t
+        # 3.16.1 조각 2 — 보기 칩 [점수 | 구간 시작 대비 | 순위 | 점수별 도달] (구간은 2·3·5일째)
+        sv = _win.seg_elo_view
+        assert sv.isVisibleTo(_win) and sv.current() == 0 and not _win.tbl_elo_reach.isVisibleTo(_win)
+        sv.buttons[1].click()
+        _app.processEvents()
+        assert [x[1] for x in ch._points] == [0.0, 50.0, 100.0] and ch._ma == [0.0, None, 100.0], (ch._points, ch._ma)
+        assert ch._baseline == 0 and ch._headline == "+100점" and ch._axis.tick_text(100) == "+100", ch._headline
+        sv.buttons[2].click()
+        _app.processEvents()
+        assert [x[1] for x in ch._points] == [-5000, -4500, -4000] and ch._ma == [-9000, None, -8000], (ch._points, ch._ma)
+        assert isinstance(ch._axis, charts.RankAxis) and ch._axis.text(-4000) == "4,000위" and ch._headline == "4,000위"
+        assert ch._baseline is None, "순위 보기에 구간 시작 대비의 0 기준선이 남았다"
+        # 1만 위 밖인 날(순위 None)은 본 선에서 빠진다 — 그날 점수가 있어도
+        fake = SimpleNamespace(ranks=[(2, 5000, 9000), (3, None, None), (5, 4000, 8000)])
+        _win._draw_elo_compare_chart(2, [(2, 2500.0, 2000.0), (3, 2550.0, None), (5, 2600.0, 2100.0)], fake)
+        assert [x[0] for x in ch._points] == ["2일", "5일"] and ch._ma == [-9000, -8000], (ch._points, ch._ma)
+        sv.buttons[3].click()
+        _app.processEvents()
+        rt = _win.tbl_elo_reach
+        reach = [[rt.item(r, c).text() for c in range(rt.columnCount())] for r in range(rt.rowCount())]
+        assert rt.isVisibleTo(_win) and not ch.isVisibleTo(_win) and not zc.isVisibleTo(_win), "도달 표인데 그래프·구간 막대가 남았다"
+        assert reach[0] == ["2,600점", "5일째", "닿지 못함", "—"], reach
+        assert ["2,100점", "1일째", "5일째", "4일 빠릅니다"] in reach, reach
+        assert reach[-1] == ["2,000점", "1일째", "2일째 이전", "—"], "지난 시즌 기록 첫날(2일째)을 도달한 날로 지어냈다"
+        assert [m.score for m in _win.elo_milestones_shown] == list(range(2600, 1900, -100))
+        _check_elisions([rt])
+        assert int(_win._settings().value(_win.ELO_VIEW_KEY)) == 3, "고른 칩을 저장하지 않았다"
+        none_prev = app_main.elo_reach_rows([app_main.core.Milestone(2000, 1)], prev_known=False)
+        assert none_prev == [["2,000점", "1일째", "기록 없음", "—"]], "지난 시즌 기록이 아예 없는데 '닿지 못함' 이라 적었다"
+        # 도달 표를 고른 채 [이번 시즌] 으로 가면 표가 남지 않는다
+        _win.seg_elo_cmp.buttons[0].click()
+        _app.processEvents()
+        assert not rt.isVisibleTo(_win) and ch.isVisibleTo(_win), "이번 시즌인데 도달 표가 남았다"
+        _win.seg_elo_cmp.buttons[1].click()
+        _app.processEvents()
+        assert rt.isVisibleTo(_win)
+        sv.buttons[0].click()
+        _app.processEvents()
+        assert ch.isVisibleTo(_win) and not rt.isVisibleTo(_win) and [x[1] for x in ch._points] == [2500.0, 2550.0, 2600.0]
         # 이번 시즌으로 돌아오면 날짜 축·컷이 돌아온다
         _win.seg_elo_cmp.buttons[0].click()
         _app.processEvents()
         assert ch._refs and ch._x_dates is not None and not _win.lb_elo_cmp.isVisibleTo(_win)
+        assert not _win.seg_elo_view.isVisibleTo(_win), "이번 시즌인데 견주기 보기 칩이 남았다"
         assert len(ch._axis.ticks) > 3 and ch._axis.ticks[1] - ch._axis.ticks[0] == 100, ch._axis.ticks   # 이번 시즌도 100점마다
         assert _win.zoom_elo.isVisibleTo(_win), "돌아왔는데 확대 막대가 숨은 채다"
         assert not zc.isVisibleTo(_win), "이번 시즌인데 견주기 구간 막대가 남았다"
@@ -9779,6 +9819,8 @@ def test_elo_compare_with_last_season_by_elapsed_day():
     finally:
         _win._rank_seasons, _win._elo, config.WEB_DATA, config.RANK_COLLECT = keep
         _win.seg_elo_cmp.set_current(0)
+        _win.seg_elo_view.set_current(0)
+        _win._settings().remove(_win.ELO_VIEW_KEY)
         _win._render_elo()
 
 
@@ -16319,6 +16361,15 @@ def test_elo_grid_axis_every_100_points():
     assert charts.Axis.fit_grid([3950.0, 4450.0]).ticks == tuple(range(3900, 4600, 100)), charts.Axis.fit_grid([3950.0, 4450.0])
     assert charts.Axis.fit_grid([1000.0, 4400.0]).ticks == (0, 1000, 2000, 3000, 4000, 5000), "범위가 넓은데 100점마다 그었다"
     assert charts.Axis.fit_grid([]).ticks == charts.Axis.fit([]).ticks
+    # 순위 축 — −순위로 넣어 1위가 위 · 위 끝은 0(1위)을 넘지 않는다 · 글자는 "N위"
+    ra = charts.RankAxis.fit([552, 1931, None])
+    assert (ra.lo, ra.hi) == (-2500, 0) and ra.ticks == (-2500, -2000, -1500, -1000, -500, 0), ra
+    assert [ra.tick_text(t) for t in ra.ticks] == ["2,500위", "2,000위", "1,500위", "1,000위", "500위", "1위"]
+    assert ra.text(-1688.0) == "1,688위" and ra.name == "순위"
+    ra = charts.RankAxis.fit([3000, 3400])
+    assert ra.hi < 0 and ra.lo <= -3400 and ra.ticks[-1] == ra.hi, "1위 근처가 아닌데 위 끝을 0 으로 늘렸다"
+    ra = charts.RankAxis.fit([1, 50])                            # 여백을 더하면 0 위로 나간다 — "-99위" 같은 칸이 생기면 안 된다
+    assert ra.hi == 0 and ra.ticks[-1] == 0 and all(t <= 0 for t in ra.ticks), ra
     # 전 범위를 훑어 규칙으로 — 값이 다 축 안 · 칸 상한 · 같은 간격 · 간격은 후보 중 가장 촘촘한 것
     for a in range(0, 6000, 137):
         for span in (0, 50, 180, 420, 900, 2500, 6000):
