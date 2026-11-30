@@ -9648,6 +9648,8 @@ def test_elo_compare_with_last_season_by_elapsed_day():
         _win._go_page("승률 그래프", "점수·예측")
         _app.processEvents()
         ch = _win.elo_chart
+        assert ch.minimumHeight() == config.ELO_CHART_MIN_H > charts.AreaTrendChart.BASE_MIN_H, ch.minimumHeight()
+        assert ch.height() >= config.ELO_CHART_MIN_H, "최소 높이를 걸었는데 실제로 그 높이가 아니다"
         assert ch._refs and ch._x_dates is not None and _win.elo_pace_shown is None, "처음부터 견주기로 그렸다"
         assert _win.zoom_elo.isVisibleTo(_win), "점 셋인데 확대 막대가 없다(아래 숨김 단언이 빈 단언이 된다)"
         _win.seg_elo_cmp.buttons[1].click()
@@ -9921,13 +9923,14 @@ def test_predict_stale_result_ignored_and_rendered():
     try:
         config.WEB_DATA = True
         _win._pred_req[_OUID] = 2
+        # 3.16.1 — 확률·순위 범위 글은 화면에서 뺐다(사용자 "한 줄만"). 늦은 결과를 버리는지는 한 줄 예측 글로 잰다
         ok = core.Prediction(True, p={200: 0.31, 1000: 0.995}, lo=150, hi=420, end_text="11/12(공지)",
-                             end_source="notice")
+                             end_source="notice", cuts={200: (4510.0, 4480.0, 4540.0)}, need=60.0)
         _win._on_pred_ready(_OUID, (2, ok))
         _win._on_pred_ready(_OUID, (1, core.Prediction(False, "옛 계산")))         # 먼저 띄운 게 나중에 끝남
         t = _win.lb_elo_predict.text()
-        assert "200위 안 31%" in t and "1,000위 안 >99%" in t and "150위~420위" in t and "11/12(공지)" in t, t
-        assert "검증 전" in t and "보정" not in t, t
+        assert t == app_main.prediction_line(ok) and "4,510점" in t and "60점 더 필요" in t, t
+        assert "옛 계산" not in t and not _win.lb_elo_predict.isHidden(), t
         _win._on_pred_ready(_OUID, (2, core.Prediction(False, "랭킹 기록을 모으는 중입니다")))
         assert _win.lb_elo_predict.text() == "랭킹 기록을 모으는 중입니다"
     finally:
@@ -13524,7 +13527,7 @@ def test_top3_cards_and_reward_board_tab():
 
 
 def test_rank_cards_follow_one_source_67():
-    """67 ③ — 주간 요약 카드(R4) · 달성 판수(R5) · 보상(R6) · 시즌 말 컷(R8). 카드마다 같은 재료의 같은 값(⑧):
+    """67 ③ — 주간 요약 카드(R4) · 달성 판수(R5) · 보상(R6) (R8 시즌 말 컷 묶음은 3.16.1 에 뺐다). 카드마다 같은 재료의 같은 값(⑧):
     20위 카드 = 200위 카드와 같은 두 스냅숏(M6) · 메타 카드 = [메타 변화] 첫 줄(M5) · 최다 보상 = R6 구간 최고 ·
     달성 판수 = 대시보드 H5 · R8 카드 둘 = 같은 마지막 원본(M7) · 예상 컷·계산 줄 = 예측 값 그대로 · 안 잘림."""
     import json
@@ -13560,8 +13563,6 @@ def test_rank_cards_follow_one_source_67():
             now20, then20 = rankmeta.rank_cut(rc, 20, res.base_id), rankmeta.rank_cut(rc, 20, res.cmp_id)
             board = rankmeta.reward_board(rc)
             head = rankmeta.club_head(rc, None)
-            last = rankmeta.last_raw_id(rc)
-            r8 = {r: rankmeta.rank_cut(rc, r, last) for r in (20, 200, 1000)}
         finally:
             rc.close()
         assert now20 is not None and then20 is not None and now20 - then20 > 50, (now20, then20)   # 낮춘 50 + 그 사이 오름
@@ -13646,39 +13647,29 @@ def test_rank_cards_follow_one_source_67():
         assert tc == want and len(tc) == 6, (tc, want)
         assert _win.rboard_tc_list.base == b.overall.median and _win.rboard_tc_more.isHidden(), "여섯 개뿐인데 [전체 보기]"
         assert any(r.value == best.median for r in _win.rboard_value_list.rows()), "구단가치 막대에 카드 값이 없다"
-        # R8 — 카드 둘은 같은 마지막 원본(M7) · 예상 컷·계산 줄은 예측 값 그대로
+        # 3.16.1 — "시즌 말 컷" 묶음을 뺐다(사용자). 예측은 그래프 아래 한 줄: 예상 200위 컷·80% 범위·내 점수까지 차이
         _win._go_page("승률 그래프", "점수·예측")
+        assert not hasattr(_win, "gb_park") and not hasattr(_win, "park_cards"), "시즌 말 컷 묶음이 남았다"
         pr = app_main.core.Prediction(True, p={200: 0.4, 1000: 0.9}, lo=150, hi=420, cuts={200: (4510.0, 4480.0, 4540.0)},
                                       need=60.0, pace=30.0, end_text="11/12(공지)")
-        _win._render_park(pr)
-        cards = _win.park_cards
-        assert cards["cut_200"].value.text() == f"{r8[200]:,.0f}점" and cards["cut_top"].value.text() == f"{r8[20]:,.0f}점"
-        assert _win.park_pred.value.text() == "4,510점" and "4,480~4,540" in _win.park_pred.sub.text()
-        assert "4,450" in _win.lb_park_margin.text() and "60점 더 필요" in _win.lb_park_margin.text(), _win.lb_park_margin.text()
-        row0 = _win.park_seasons.row(0)
-        assert r8[1000] is None, "픽스처는 300명 — 1,000위 칸이 '—' 인지 아래에서 본다"
-        assert row0.name == "이번 시즌" and [x.text for x in row0.cells] == [f"{r8[200]:,.0f}", "—"], [x.text for x in row0.cells]
-        assert not _win.park_method.isHidden() and "4,510" in _win.lb_park_method.text()
-        _win._render_park(app_main.core.Prediction(False, "랭킹 기록을 모으는 중입니다"))
-        assert _win.park_pred.value.text() == "—" and _win.park_method.isHidden()
-        _check_metric_lists([_win.park_seasons], narrow=80)
-        # 110 L1 막판 상승폭 — 끝난 시즌이 없으면 "모으는 중" 글만 · 있으면 표(여덟 행 × 시즌 열 · 짝 없는 칸 "—" · 짝이 있으면 실제 일수)
-        assert _win.late_rise.seasons == [] and not _win.lb_park_later.isHidden() and _win.park_late.isHidden()
-        from datetime import date as _d
-        s91 = sn.Season(91, "시즌 5", _d(2026, 9, 10), _d(2026, 10, 29))
-        late = app_main.core.LateRise(
-            [s91], [app_main.core.LateRow(10, {91: app_main.core.LateCell(177.0, 10.2, "2026-10-19T00:00:00")}),
-                    app_main.core.LateRow(7)])
-        real_late, app_main.core.late_rise = app_main.core.late_rise, lambda c, seasons: late
+        keep_pred = dict(_win._pred)
         try:
-            _win._render_park(pr)
+            _win._pred[_win._ouid] = pr
+            _win._render_predict()
+            t = _win.lb_elo_predict.text()
+            assert not _win.lb_elo_predict.isHidden(), "예측 숫자를 냈는데 한 줄이 숨었다"
+            assert t == ("시즌 말 예상 200위 컷은 4,510점(80% 범위 4,480~4,540점)입니다. "
+                         "내 점수 4,450점에서 <b>60점 더 필요</b>합니다."), t
+            _win._pred[_win._ouid] = app_main.core.Prediction(True, p={}, lo=1, hi=5, cuts={200: (4510.0, 4480.0, 4540.0)},
+                                                              need=-25.0, pace=30.0, end_text="")
+            _win._render_predict()
+            assert "내 점수 4,535점으로 <b>25점 여유</b>가 있습니다." in _win.lb_elo_predict.text(), _win.lb_elo_predict.text()
+            _win._pred[_win._ouid] = app_main.core.Prediction(False, "랭킹 기록을 모으는 중입니다")
+            _win._render_predict()
+            assert "랭킹 기록을 모으는 중입니다" in _win.lb_elo_predict.text() and not _win.lb_elo_predict.isHidden()
         finally:
-            app_main.core.late_rise = real_late
-        assert not _win.park_late.isHidden() and _win.lb_park_later.isHidden() and _win.late_rise is late
-        got = [(r.name, [(c.text, c.label) for c in r.cells], r.dim) for r in _win.park_late.rows()]
-        assert got == [("종료 10일 전", [("+177점", "2026 시즌 5 10.2일 전")], False),
-                       ("종료 7일 전", [("—", "2026 시즌 5")], True)], got
-        _check_metric_lists([_win.park_late], narrow=80)
+            _win._pred.clear()
+            _win._pred.update(keep_pred)
     _win._render_predict()
     _win._go_page("랭킹 추이", "추이")
     _win._go_page("대시보드")

@@ -2283,6 +2283,21 @@ def elo_pace_text(p) -> str:
     return "<br>".join(lines)
 
 
+def prediction_line(pr) -> str:
+    """[점수·예측] 그래프 아래 예측 한 줄 — 예상 200위 컷(80% 범위)과 내 점수까지의 차이. 컷을 못 냈으면 빈 글."""
+    cut = pr.cuts.get(200)
+    if cut is None:
+        return ""
+    m, a, b = cut
+    text = f"시즌 말 예상 200위 컷은 {m:,.0f}점(80% 범위 {a:,.0f}~{b:,.0f}점)입니다."
+    if pr.need is not None:
+        gap = pr.need                        # 표본 문턱이 아니라 점수 차 — test_rules WEAK_ALLOW 에 이유
+        mine = m - gap                       # 예측에 쓴 지금 점수(predict.need = 예상 컷 중앙값 − 그 점수)
+        text += (f" 내 점수 {mine:,.0f}점에서 <b>{gap:,.0f}점 더 필요</b>합니다." if gap > 0
+                 else f" 내 점수 {mine:,.0f}점으로 <b>{-gap:,.0f}점 여유</b>가 있습니다.")
+    return text
+
+
 def elo_span_text(s) -> str:
     """견주기 그래프 아래 막대로 고른 구간 — 두 시즌이 각각 얼마나 오르내렸나 · 같은 날끼리 평균 차이."""
     if s is None:
@@ -5431,6 +5446,7 @@ class MainWindow(QMainWindow):
         self.elo_pace_shown = None   # 테스트가 읽는다(견주기 모드에서 그린 EloPace)
         self.elo_span_shown = None   # 〃 고른 구간의 EloSpan
         self.elo_chart = charts.AreaTrendChart()
+        self.elo_chart.setMinimumHeight(config.ELO_CHART_MIN_H)   # 3.16.1 — 두 시즌 선을 가르기 쉽게 크게
         ev.addWidget(self.elo_chart)
         self.lb_elo_band = self._note_label()
         self.lb_elo_band.setText(BAND_NOTE)
@@ -5470,45 +5486,6 @@ class MainWindow(QMainWindow):
         self.gb_squad_cmp.setVisible(False)
         self.squad_cmp_shown: list[str] = []   # 테스트가 읽는다
         v.addWidget(self.gb_squad_cmp)
-        # 67 R8 — 시즌 말 컷(기준 화면 "주차" 꼴): 카드 넷 · 예상 200위 컷 크게 + 80% 범위 · 계산 줄 · 계산 방법 접기 ·
-        # 지난 시즌 최종 컷 · 막판 상승폭은 "모으는 중"(E5). 예측 숫자의 정의는 그대로(predict.describe 와 같은 값)
-        self.gb_park = QGroupBox("시즌 말 컷")
-        pv = QVBoxLayout(self.gb_park)
-        row = QHBoxLayout()
-        self.park_cards = {k: StatCard(t) for k, t in (("cut_200", "지금 200위 컷"), ("cut_top", f"지금 {config.R4_CUT_TOP}위 컷"),
-                                                         ("days", "남은 날"), ("rank", "내 순위"))}
-        for c in self.park_cards.values():
-            c.sub.setWordWrap(True)
-            row.addWidget(c, 1)
-        pv.addLayout(row)
-        mid = QHBoxLayout()
-        self.park_pred = StatCard("예상 200위 컷 (시즌 말)", T.ACCENT)
-        f = self.park_pred.value.font()
-        f.setPointSize(T.PT_5XL)
-        self.park_pred.value.setFont(f)
-        mid.addWidget(self.park_pred, 1)
-        self.lb_park_margin = QLabel("")
-        self.lb_park_margin.setWordWrap(True)
-        mid.addWidget(self.lb_park_margin, 2)
-        pv.addLayout(mid)
-        self.lb_park_method = QLabel("")
-        self.lb_park_method.setWordWrap(True)
-        self.park_method = Collapsible("계산 방법 · 확률", self.lb_park_method)
-        pv.addWidget(self.park_method)
-        pv.addWidget(self._title_label("시즌별 최종 컷"))
-        self.park_seasons = MetricRowList()
-        self.park_seasons.setMaximumHeight(240)
-        pv.addWidget(self.park_seasons)
-        # 110 L1 — 막판 상승폭: 행 = 종료 N일 전, 칸 = 그때 200위 컷 → 최종 컷까지 오른 점수(시즌마다 한 칸). 끝난 시즌이 없으면 아래 글만
-        self.park_late_title = self._title_label("막판 상승폭(200위 컷)")
-        self.park_late = MetricRowList()
-        self.park_late.setMaximumHeight(400)
-        pv.addWidget(self.park_late_title)
-        pv.addWidget(self.park_late)
-        self.lb_park_later = self._note_label()
-        self.lb_park_later.setText(self.PARK_LATER_WAIT)
-        pv.addWidget(self.lb_park_later)
-        v.addWidget(self.gb_park)
         # 55 V1 — 구단가치 일별(검색·따라가기 때 점수와 같이 적은 값 · elo_history.team_value)
         self.gb_team_value = QGroupBox("구단가치(지금 시즌)")
         tv = QVBoxLayout(self.gb_team_value)
@@ -16843,86 +16820,10 @@ class MainWindow(QMainWindow):
 
     def _render_predict(self) -> None:
         pr = self._pred.get(self._ouid) if self._ouid else None
-        self.lb_elo_predict.setText(core.describe_prediction(pr) if pr is not None else "")
-        # 숫자를 낸 예측은 아래 "시즌 말 컷" 카드·접기에 — 여기 글 줄은 못 냈을 때 원인 문구만(67 R8)
-        self.lb_elo_predict.setVisible(pr is not None and config.WEB_DATA and not pr.ok)
-        self._render_park(pr)
-
-    PARK_LATER_WAIT = "막판 상승폭과 시즌 진행에 따른 컷 변화는 모으는 중입니다. 시즌 둘 이상을 처음부터 끝까지 모으면 보입니다."
-
-    @staticmethod
-    def late_rise_rows(late) -> list:
-        """110 L1 — 막판 상승폭 표의 줄(계산은 core.late_rise · 여기는 글만). 칸 아래 글은 실제 종료 몇 일 전 스냅숏인지(행 이름과 다를 수 있다)."""
-        rows = []
-        for r in late.rows:
-            cells = []
-            for s in late.seasons:
-                c = r.cells.get(s.no)
-                cells.append(MetricCell("—", s.label) if c is None else MetricCell(
-                    f"{c.rise:+,.0f}점", f"{s.label} {c.days_before:.1f}일 전",
-                    tip=f"종료 {c.days_before:.1f}일 전({stamp(c.at)}) 200위 컷에서 최종 컷까지 오른 점수입니다."))
-            label = f"{r.days:g}일 전"
-            rows.append(MetricRow(f"종료 {label}", "", tuple(cells), dim=not any(r.cells.get(s.no) for s in late.seasons)))
-        return rows
-
-    def _render_park(self, pr) -> None:
-        """67 R8 시즌 말 컷 — 지금 컷 둘은 마지막 원본 하나(rank_cut · 같은 id — 3회차 M7) · 예상 컷·범위·계산 줄은 예측 값 그대로."""
-        self.gb_park.setVisible(config.WEB_DATA)
-        if not config.WEB_DATA:
-            return
-
-        def read(c):
-            sid = core.last_raw_id(c)
-            return ({r: core.rank_cut(c, r, sid) for r in (config.R4_CUT_TOP, 200, 1000)}, rankcollect.season_cuts(c),
-                    core.late_rise(c, self._rank_seasons))
-        nows, past, late = self._rank_read(read) or ({}, {}, core.LateRise())
-        now200, now_top, now1000 = nows.get(200), nows.get(config.R4_CUT_TOP), nows.get(1000)
-        cards = self.park_cards
-        for key, val in (("cut_200", now200), ("cut_top", now_top)):
-            cards[key].set(f"{val:,.0f}점" if val is not None else "—")
-            cards[key].set_sub("마지막 수집 기준" if val is not None else "랭킹 수집 원본이 없습니다")
-        end = core.season_end_estimate(self._rank_seasons, self._season_notice(), date.today())
-        left = end.days_left()
-        cards["days"].set(f"{left:,}일" if left is not None else "—")
-        cards["days"].set_sub(f"시즌 종료 {end.guess.text}" if end.guess is not None else "종료일을 모릅니다")
-        pts = self._elo_points()
-        last = pts[-1] if pts else None
-        rank = last.get("rank") if last else None
-        cards["rank"].set(f"{rank:,}위" if rank else ("1만 위 밖·모름" if last else "—"))
-        cards["rank"].set_sub(f"내 점수 {last['elo']:,.2f}" if last else "검색한 구단주 기록이 없습니다")
-        cut = pr.cuts.get(200) if pr is not None and pr.ok else None
-        if cut is not None:
-            m, a, b = cut
-            self.park_pred.set(f"{m:,.0f}점")
-            self.park_pred.set_sub(f"80% 범위 {a:,.0f}~{b:,.0f}점")
-        else:
-            self.park_pred.set("—")
-            self.park_pred.set_sub(pr.message if pr is not None and not pr.ok else "예측을 아직 못 냈습니다")
-        if cut is not None and pr.need is not None:
-            gap = pr.need                    # 표본 문턱이 아니라 점수 차 — test_rules WEAK_ALLOW 에 이유
-            mine = cut[0] - gap              # 예측에 쓴 지금 점수(predict.need = 예상 컷 중앙값 − 그 점수)
-            word = f"{gap:,.0f}점 더 필요" if gap > 0 else f"{-gap:,.0f}점 여유"
-            self.lb_park_margin.setText(
-                f"예상 200위 컷 {cut[0]:,.0f} − 내 점수 {mine:,.0f} = <b>{word}</b>"
-                + (f"<br><span style='color:{T.TEXT_DIM}'>최근 하루 평균 {pr.pace:.0f}판 · 시즌 종료 {pr.end_text} 가정</span>"
-                   if pr.pace is not None else ""))
-        else:
-            self.lb_park_margin.setText("")
-        self.lb_park_method.setText(core.describe_prediction(pr) if pr is not None and pr.ok else "")
-        self.park_method.setVisible(pr is not None and pr.ok)
-        names = {s.no: s.label for s in self._rank_seasons}
-        rows = [MetricRow("이번 시즌", "진행 중 · 지금 값", (MetricCell(f"{now200:,.0f}" if now200 is not None else "—", "200위"),
-                                                     MetricCell(f"{now1000:,.0f}" if now1000 is not None else "—", "1,000위")))]
-        for no, c in sorted(past.items(), reverse=True):
-            rows.append(MetricRow(names.get(no, f"시즌 {no}"), "최종", (MetricCell(f"{c[200]:,.0f}", "200위"),
-                                                                       MetricCell(f"{c[1000]:,.0f}", "1,000위"))))
-        self.park_seasons.set_rows(rows)
-        self.late_rise = late                  # 테스트가 본다
-        have = bool(late.seasons)
-        self.park_late_title.setVisible(have)
-        self.park_late.setVisible(have)
-        self.park_late.set_rows(self.late_rise_rows(late) if have else [])
-        self.lb_park_later.setVisible(not have)
+        # 3.16.1 사용자: "시즌 말 컷" 묶음(카드·시즌별 최종 컷·막판 상승폭)을 빼고 예측은 한 줄만. 못 냈으면 원인 문구
+        line = prediction_line(pr) if pr is not None and pr.ok else ""
+        self.lb_elo_predict.setText(line or (core.describe_prediction(pr) if pr is not None and not pr.ok else ""))
+        self.lb_elo_predict.setVisible(pr is not None and config.WEB_DATA and bool(self.lb_elo_predict.text()))
 
     def _elo_points(self) -> list[dict]:
         data = self._elo.get(self._ouid) if self._ouid else None
