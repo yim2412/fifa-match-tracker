@@ -43,6 +43,10 @@ BAND_ALPHA = 0.2    # 추이 띠 진하기
 BAND_BAR_MAX = 6    # 혼자 있는 띠 날의 세로 막대 폭 상한(날 간격의 1/3 과 작은 쪽)
 PCT_FIT_STEPS = (5, 10, 25)   # Axis.fit_pct 눈금 간격 후보 — 전부 50 에서 0·100 으로 딱 떨어진다
 PCT_FIT_MAX_CELLS = 4         # Axis.fit_pct 눈금 칸 상한
+# Axis.fit_grid 눈금 간격 후보(점수) — 3.16.1 사용자 "100점 단위로 가로 눈금선". 시즌 하나가 400점 안팎이라(11-30 내 기록
+# 4,005~4,402) 100점이면 칸이 5~7개 · 범위가 넓은 날만 넓힌다. 칸 상한은 360px 그래프에서 칸이 40px 아래로 안 가게
+ELO_GRID_STEPS = (100, 200, 500, 1000, 2000, 5000)
+ELO_GRID_MAX_CELLS = 8
 PCT_FIT_MIN_PAD = 2.0         # Axis.fit_pct 위아래 최소 여백(%p) — 값이 전부 50 이어도 축이 선다
 STEP_RADIUS = 6     # 등급 계단 모서리 둥글기(px)
 
@@ -187,6 +191,25 @@ class Axis:
             if lo + 2 * step >= hi_raw:
                 break
         return Axis(lo, lo + 2 * step, (lo, lo + step, lo + 2 * step), fmt, name)
+
+    @staticmethod
+    def fit_grid(values, steps=ELO_GRID_STEPS, max_cells: int = ELO_GRID_MAX_CELLS,
+                 fmt: str = "{:,.0f}", name: str = "ELO") -> "Axis":
+        """점수 축 — 위아래 10% 여백을 덮고 눈금을 steps 중 칸이 max_cells 이하인 가장 촘촘한 간격마다(fit 은 늘 눈금 셋).
+        끝까지 넘치면 가장 넓은 간격을 쓴다(칸이 상한을 넘어도 값은 다 덮는다)."""
+        vals = [v for v in values if v is not None]
+        if not vals:
+            return Axis.fit(vals, fmt, name)
+        vmin, vmax = min(vals), max(vals)
+        span = (vmax - vmin) or max(abs(vmax) * 0.02, 1.0)
+        lo_raw, hi_raw = vmin - span * 0.1, vmax + span * 0.1
+        for step in steps:
+            lo = math.floor(lo_raw / step) * step
+            hi = math.ceil(hi_raw / step) * step       # span > 0 이라 hi_raw > lo_raw — hi 가 lo 와 같을 수 없다
+            if (hi - lo) / step <= max_cells:
+                break
+        n = round((hi - lo) / step)
+        return Axis(lo, hi, tuple(lo + i * step for i in range(n + 1)), fmt, name)
 
 
     @staticmethod

@@ -16957,7 +16957,7 @@ class MainWindow(QMainWindow):
         self.elo_chart.set_data(
             [(p["at"].strftime("%m/%d"),
               p["elo"], None) for p in pts],
-            axis=charts.Axis.fit(vals), avg=False, x_dates=[p["at"].date() for p in pts], ref_series=refs,
+            axis=charts.Axis.fit_grid(vals), avg=False, x_dates=[p["at"].date() for p in pts], ref_series=refs,
             ranks=ranks,   # 57 K5 — 순위 점선(오른쪽 축) · 1만 위 밖인 날은 끊긴다
             band=band, legend=legend, headline=f"{self._elo_points()[-1]['elo']:,.2f}")
         self.lb_elo_band.setVisible(any(band))
@@ -16996,7 +16996,7 @@ class MainWindow(QMainWindow):
             has_prev = any(b is not None for b in prev)
             vals = [a for _k, a, _b in curve] + [b for b in prev if b is not None]
             legend = [("이번 시즌", T.CHART_LINE, False)] + ([("지난 시즌", T.CHART_PREV, True)] if has_prev else [])
-            self.elo_chart.set_data([(f"{k}일", a, None) for k, a, _b in curve], axis=charts.Axis.fit(vals), avg=False,
+            self.elo_chart.set_data([(f"{k}일", a, None) for k, a, _b in curve], axis=charts.Axis.fit_grid(vals), avg=False,
                                     ma=prev if has_prev else None, ma_name="지난 시즌", legend=legend,
                                     headline=f"{curve[-1][1]:,.2f}", ma_color=T.CHART_PREV, ma_dashed=True)
             self.elo_chart.setVisible(True)

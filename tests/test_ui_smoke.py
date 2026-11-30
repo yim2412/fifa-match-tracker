@@ -9687,6 +9687,8 @@ def test_elo_compare_with_last_season_by_elapsed_day():
         assert ch._ma == [2000.0, None, 2100.0] and ch._ma_name == "지난 시즌", "지난 시즌 같은 날 점수가 아니다"
         assert ch._refs == () and ch._x_dates is None and ch._ranks is None and ch._band is None, "날짜가 다른 컷·순위를 겹쳤다"
         assert ch._ma_color == T.CHART_PREV and ch._ma_dashed, "지난 시즌 선이 예전 회색 가는 선이다(겹친 날이 안 보였다)"
+        # 3.16.1 가로 눈금선 100점마다 — 값 2,000~2,600 이라 1,900~2,700 여덟 칸(fit 이면 눈금 셋)
+        assert ch._axis.ticks == tuple(range(1900, 2800, 100)), ch._axis.ticks
         assert ("지난 시즌", T.CHART_PREV, True) in ch._legend, ch._legend
         assert "지난 시즌" in _win.gb_elo.title() and "09/10" not in _win.gb_elo.title(), _win.gb_elo.title()
 
@@ -9758,6 +9760,7 @@ def test_elo_compare_with_last_season_by_elapsed_day():
         _win.seg_elo_cmp.buttons[0].click()
         _app.processEvents()
         assert ch._refs and ch._x_dates is not None and not _win.lb_elo_cmp.isVisibleTo(_win)
+        assert len(ch._axis.ticks) > 3 and ch._axis.ticks[1] - ch._axis.ticks[0] == 100, ch._axis.ticks   # 이번 시즌도 100점마다
         assert _win.zoom_elo.isVisibleTo(_win), "돌아왔는데 확대 막대가 숨은 채다"
         assert not zc.isVisibleTo(_win), "이번 시즌인데 견주기 구간 막대가 남았다"
         # 다시 견주기로 가도 고른 구간을 지킨다(점이 그대로면)
@@ -16303,6 +16306,33 @@ def test_80_fit_pct_axis():
             assert (ax.ticks[0], ax.ticks[-1]) == (ax.lo, ax.hi), (a, b, ax)
             gaps = {y - x for x, y in zip(ax.ticks, ax.ticks[1:])}
             assert len(gaps) == 1 and len(ax.ticks) - 1 <= charts.PCT_FIT_MAX_CELLS, (a, b, ax)
+
+
+def test_elo_grid_axis_every_100_points():
+    import math
+    import charts
+    ax = charts.Axis.fit_grid([4005.0, 4402.0, None])            # 11-30 내 두 시즌 범위
+    assert (ax.lo, ax.hi, ax.ticks) == (3900, 4500, (3900, 4000, 4100, 4200, 4300, 4400, 4500)), ax
+    assert ax.tick_text(4100) == "4,100" and ax.name == "ELO"
+    assert charts.Axis.fit_grid([4200.0]).ticks == (4100, 4200, 4300), "값 하나면 축이 안 선다"
+    # 여백을 더한 위 끝이 눈금에 딱 떨어지는 경우(3,950~4,450 → 3,900~4,500) — 빈 칸을 하나 더 붙이지 않는다
+    assert charts.Axis.fit_grid([3950.0, 4450.0]).ticks == tuple(range(3900, 4600, 100)), charts.Axis.fit_grid([3950.0, 4450.0])
+    assert charts.Axis.fit_grid([1000.0, 4400.0]).ticks == (0, 1000, 2000, 3000, 4000, 5000), "범위가 넓은데 100점마다 그었다"
+    assert charts.Axis.fit_grid([]).ticks == charts.Axis.fit([]).ticks
+    # 전 범위를 훑어 규칙으로 — 값이 다 축 안 · 칸 상한 · 같은 간격 · 간격은 후보 중 가장 촘촘한 것
+    for a in range(0, 6000, 137):
+        for span in (0, 50, 180, 420, 900, 2500, 6000):
+            ax = charts.Axis.fit_grid([float(a), float(a + span)])
+            gaps = {round(y - x, 6) for x, y in zip(ax.ticks, ax.ticks[1:])}
+            assert ax.lo <= a and a + span <= ax.hi and (ax.ticks[0], ax.ticks[-1]) == (ax.lo, ax.hi), (a, span, ax)
+            assert len(gaps) == 1 and len(ax.ticks) - 1 <= charts.ELO_GRID_MAX_CELLS, (a, span, ax)
+            step = gaps.pop()
+            finer = [s for s in charts.ELO_GRID_STEPS if s < step]
+            if finer:   # 한 단계 촘촘한 간격으로는 칸 상한을 넘어야 한다(아니면 더 촘촘히 그을 수 있었다)
+                f = finer[-1]
+                lo_raw = a - (span or max(abs(a + span) * 0.02, 1.0)) * 0.1
+                hi_raw = a + span + (span or max(abs(a + span) * 0.02, 1.0)) * 0.1
+                assert (math.ceil(hi_raw / f) - math.floor(lo_raw / f)) > charts.ELO_GRID_MAX_CELLS, (a, span, ax)
 
 
 def test_80_period_and_dashboard_use_fitted_axis():
