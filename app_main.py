@@ -2326,19 +2326,22 @@ def _span_move(pair, rank_pair) -> str:
 
 
 ELO_REACH_COLUMNS = ["점수", "이번 시즌", "지난 시즌", "차이"]
-ELO_DIFF_FMT = {"점수": "{:+,.0f}점", "구간 시작 대비": "{:+,.0f}점", "순위": "{:+,.0f}위"}   # 차이 막대 위 끝 글자
+ELO_DIFF_FMT = {"점수": "{:+,.0f}점", "순위": "{:+,.0f}위"}   # 차이 막대 위 끝 글자
 
 
-def elo_cmp_tip(view: str, k: int, v: float, m: float | None, d: float | None, r: int | None, rb: int | None) -> str:
-    """견주기 그래프·차이 막대의 그날 한 줄 — 칩이 그린 두 값 · 차이 · 두 시즌 순위. 순위 칩의 v·m 은 −순위다."""
+def elo_cmp_tip(view: str, k: int, v: float, m: float | None, d: float | None, r: int | None, rb: int | None,
+                cur_day: date | None = None, prev_day: date | None = None) -> str:
+    """견주기 그래프·차이 막대의 그날 한 줄 — 두 시즌의 실제 날짜와 실제 값 · 차이 · 두 시즌 순위. 순위 칩의 v·m 은 −순위다.
+    3.16.2 사용자 "실제 점수로 표기되어서 그 점수를 비교" — 날짜를 붙여 'N일째' 가 두 시즌에서 언제였는지 보인다."""
+    def when(day):
+        return f"{day.month}/{day.day} " if day is not None else ""
     if view == "순위":
         cur, prev = f"{-v:,.0f}위", (f"{-m:,.0f}위" if m is not None else "기록 없음")
         gap = _rank_gap(int(-v), int(-m)) if m is not None else ""
     else:
-        f = "{:,.2f}점" if view == "점수" else "{:+,.0f}점"
-        cur, prev = f.format(v), (f.format(m) if m is not None else "기록 없음")
-        gap = ("차이 " + ("{:+,.2f}점" if view == "점수" else "{:+,.0f}점").format(d)) if d is not None else ""
-    out = f"{k}일째 · 이번 시즌 {cur} · 지난 시즌 {prev}" + (f" · {gap}" if gap else "")
+        cur, prev = f"{v:,.2f}점", (f"{m:,.2f}점" if m is not None else "기록 없음")
+        gap = f"차이 {d:+,.2f}점" if d is not None else ""
+    out = f"{k}일째 · 이번 시즌 {when(cur_day)}{cur} · 지난 시즌 {when(prev_day)}{prev}" + (f" · {gap}" if gap else "")
     if view != "순위" and (r is not None or rb is not None):
         prev_rank = f"{rb:,}위" if rb is not None else ("1만 위 밖" if m is not None else "—")   # 기록은 있는데 순위가 없으면 밖
         out += f" · 순위 {f'{r:,}위' if r is not None else '1만 위 밖'} / {prev_rank}"
@@ -5470,7 +5473,15 @@ class MainWindow(QMainWindow):
         v.addWidget(self.gb_sc)
         return w
 
-    ELO_VIEWS = ("점수", "구간 시작 대비", "순위", "점수별 도달")   # 견주기 보기 칩(3.16.1) — 순서가 곧 번호
+    # 견주기 보기 칩(3.16.1) — 3.16.2 에 [구간 시작 대비] 를 뺐다(사용자 "실제 점수로 표기되어서 그 점수를 비교" ·
+    # 두 시즌의 0점 기준 날이 달라 +1,682 대 +555 처럼 서로 다른 구간을 견줬다)
+    ELO_VIEWS = ("점수", "순위", "점수별 도달")
+
+    @classmethod
+    def elo_view_index(cls, saved) -> int:
+        """저장된 칩 이름 → 번호. 이름으로 저장한다(3.16.2) — 3.16.1 은 번호로 저장해서 칩을 하나 빼면 "1"(구간 시작 대비)이
+        [순위] 로 열렸다. 모르는 값(옛 번호 포함)은 [점수]."""
+        return cls.ELO_VIEWS.index(saved) if saved in cls.ELO_VIEWS else 0
     ELO_VIEW_KEY = "elo/cmp_view"
 
     def _build_elo_tab(self) -> QWidget:
@@ -5515,11 +5526,7 @@ class MainWindow(QMainWindow):
         self.elo_pace_shown = None   # 테스트가 읽는다(견주기 모드에서 그린 EloPace)
         self.elo_span_shown = None   # 〃 고른 구간의 EloSpan
         # 견주기 보기(3.16.1 조각 2) — 견주기 모드에서만 보인다 · 고른 칸은 다음에 켤 때도
-        try:
-            view = int(self._settings().value(self.ELO_VIEW_KEY, 0))
-        except (TypeError, ValueError):
-            view = 0
-        self.seg_elo_view = Segmented(list(self.ELO_VIEWS), view if 0 <= view < len(self.ELO_VIEWS) else 0)
+        self.seg_elo_view = Segmented(list(self.ELO_VIEWS), self.elo_view_index(self._settings().value(self.ELO_VIEW_KEY)))
         self.seg_elo_view.changed.connect(self._on_elo_view_changed)
         self.seg_elo_view.setVisible(False)
         vrow = QHBoxLayout()
@@ -17106,14 +17113,13 @@ class MainWindow(QMainWindow):
         self.zoom_elo_cmp.set_span(min(lo, last - 1), last)   # 신호로 다시 그린다 · 점 둘은 남긴다
 
     def _on_elo_view_changed(self, i: int) -> None:
-        self._settings().setValue(self.ELO_VIEW_KEY, i)
+        self._settings().setValue(self.ELO_VIEW_KEY, self.ELO_VIEWS[i])
         self._draw_elo_chart()
 
     def _draw_elo_compare_chart(self, view: int, curve: list, p) -> None:
-        """견주기 그래프 — [점수] 그날 점수 · [구간 시작 대비] 두 시즌 다 구간 첫 기록을 0 으로 · [순위] 두 시즌 순위(1위가 위).
+        """견주기 그래프 — [점수] 두 시즌의 그날 실제 점수 · [순위] 두 시즌 순위(1위가 위).
         curve 는 고른 구간 안 이번 시즌 기록이 있는 날 [(k, 이번, 지난)]. 점이 둘 미만이면 그래프를 숨긴다."""
         name = self.ELO_VIEWS[view]
-        baseline = None
         if name == "순위":
             ranks = dict((k, (r, rb)) for k, r, rb in (p.ranks if p else []))
             got = [(k, ranks.get(k, (None, None))) for k, _a, _b in curve]
@@ -17122,14 +17128,6 @@ class MainWindow(QMainWindow):
             prev = [-rb if rb is not None else None for _k, _r, rb in got]
             axis = charts.RankAxis.fit([r for _k, r, _rb in got] + [rb for _k, _r, rb in got])
             head = f"{got[-1][1]:,}위" if got else ""
-        elif name == "구간 시작 대비":
-            base = curve[0][1] if curve else 0.0
-            pbase = next((b for _k, _a, b in curve if b is not None), None)
-            pts = [(f"{k}일", a - base, None) for k, a, _b in curve]
-            prev = [b - pbase if b is not None and pbase is not None else None for _k, _a, b in curve]
-            axis = charts.Axis.fit_grid([v for _x, v, _g in pts] + [v for v in prev if v is not None], fmt="{:+,.0f}")
-            head = f"{pts[-1][1]:+,.0f}점" if pts else ""
-            baseline = 0                    # 두 시즌의 출발점 — 눈금이면 진한 격자선
         else:
             pts = [(f"{k}일", a, None) for k, a, _b in curve]
             prev = [b for _k, _a, b in curve]
@@ -17149,9 +17147,11 @@ class MainWindow(QMainWindow):
         for (x, v, _g), m, d in zip(pts, prev, diffs):
             k = int(x[:-1])
             r, rb = rk.get(k, (None, None))
-            tips.append(elo_cmp_tip(name, k, v, m, d, r, rb))
+            cur_day = (p.span.start + timedelta(days=k - 1)).date() if p else None   # 날 k 는 시즌 시작 시각부터 24시간씩
+            prev_day = (p.prev_span.start + timedelta(days=k - 1)).date() if p and p.prev_span else None
+            tips.append(elo_cmp_tip(name, k, v, m, d, r, rb, cur_day, prev_day))
         self.elo_chart.set_data(pts, axis=axis, avg=False, ma=prev if has_prev else None, ma_name="지난 시즌",
-                                legend=legend, headline=head, ma_color=T.CHART_PREV, ma_dashed=True, baseline=baseline,
+                                legend=legend, headline=head, ma_color=T.CHART_PREV, ma_dashed=True,
                                 tips=tips, hover_line=True)
         self.elo_chart.setVisible(True)
         self.elo_diff_chart.set_data([x for x, _v, _g in pts], diffs, tips, ELO_DIFF_FMT[name], "이번 − 지난")

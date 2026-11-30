@@ -9756,23 +9756,20 @@ def test_elo_compare_with_last_season_by_elapsed_day():
         assert _win.lb_elo_cmp.isVisibleTo(_win)
         assert "점수는 2,600.00" not in t, "표에 쓴 값을 글로 또 적었다"
         assert "8월 2일(2일째)부터" in t and "40일 동안" in t and "2,100.00점입니다" in t, t
-        # 3.16.1 조각 2 — 보기 칩 [점수 | 구간 시작 대비 | 순위 | 점수별 도달] (구간은 2·3·5일째)
+        # 3.16.1 조각 2 — 보기 칩 [점수 | 순위 | 점수별 도달] (구간은 2·3·5일째) · 3.16.2 에 [구간 시작 대비] 를 뺐다
         sv = _win.seg_elo_view
         assert sv.isVisibleTo(_win) and sv.current() == 0 and not _win.tbl_elo_reach.isVisibleTo(_win)
+        assert [b.text() for b in sv.buttons] == ["점수", "순위", "점수별 도달"], "실제 점수가 아닌 칩이 남았다(3.16.2 사용자)"
         sv.buttons[1].click()
-        _app.processEvents()
-        assert [x[1] for x in ch._points] == [0.0, 50.0, 100.0] and ch._ma == [0.0, None, 100.0], (ch._points, ch._ma)
-        assert ch._baseline == 0 and ch._headline == "+100점" and ch._axis.tick_text(100) == "+100", ch._headline
-        sv.buttons[2].click()
         _app.processEvents()
         assert [x[1] for x in ch._points] == [-5000, -4500, -4000] and ch._ma == [-9000, None, -8000], (ch._points, ch._ma)
         assert isinstance(ch._axis, charts.RankAxis) and ch._axis.text(-4000) == "4,000위" and ch._headline == "4,000위"
-        assert ch._baseline is None, "순위 보기에 구간 시작 대비의 0 기준선이 남았다"
         # 1만 위 밖인 날(순위 None)은 본 선에서 빠진다 — 그날 점수가 있어도
-        fake = SimpleNamespace(ranks=[(2, 5000, 9000), (3, None, None), (5, 4000, 8000)])
-        _win._draw_elo_compare_chart(2, [(2, 2500.0, 2000.0), (3, 2550.0, None), (5, 2600.0, 2100.0)], fake)
+        fake = SimpleNamespace(ranks=[(2, 5000, 9000), (3, None, None), (5, 4000, 8000)],
+                               span=_win.elo_pace_shown.span, prev_span=_win.elo_pace_shown.prev_span)
+        _win._draw_elo_compare_chart(1, [(2, 2500.0, 2000.0), (3, 2550.0, None), (5, 2600.0, 2100.0)], fake)
         assert [x[0] for x in ch._points] == ["2일", "5일"] and ch._ma == [-9000, -8000], (ch._points, ch._ma)
-        sv.buttons[3].click()
+        sv.buttons[2].click()
         _app.processEvents()
         rt = _win.tbl_elo_reach
         reach = [[rt.item(r, c).text() for c in range(rt.columnCount())] for r in range(rt.rowCount())]
@@ -9782,7 +9779,10 @@ def test_elo_compare_with_last_season_by_elapsed_day():
         assert reach[-1] == ["2,000점", "1일째", "2일째 이전", "—"], "지난 시즌 기록 첫날(2일째)을 도달한 날로 지어냈다"
         assert [m.score for m in _win.elo_milestones_shown] == list(range(2600, 1900, -100))
         _check_elisions([rt])
-        assert int(_win._settings().value(_win.ELO_VIEW_KEY)) == 3, "고른 칩을 저장하지 않았다"
+        assert _win._settings().value(_win.ELO_VIEW_KEY) == "점수별 도달", "고른 칩을 이름으로 저장하지 않았다"
+        assert _win.elo_view_index("점수별 도달") == 2 and _win.elo_view_index("순위") == 1
+        assert _win.elo_view_index("1") == 0 and _win.elo_view_index(None) == 0 and _win.elo_view_index("구간 시작 대비") == 0, \
+            "3.16.1 이 번호로 저장한 값을 다른 칩으로 열었다"
         none_prev = app_main.elo_reach_rows([app_main.core.Milestone(2000, 1)], prev_known=False)
         assert none_prev == [["2,000점", "1일째", "기록 없음", "—"]], "지난 시즌 기록이 아예 없는데 '닿지 못함' 이라 적었다"
         # 도달 표를 고른 채 [이번 시즌] 으로 가면 표가 남지 않는다
@@ -9801,8 +9801,9 @@ def test_elo_compare_with_last_season_by_elapsed_day():
         assert dc.isVisibleTo(_win) and dc._values == [500.0, None, 500.0], dc._values
         dc.grab()
         assert [c for _r, c in dc.bar_rects] == [T.GOOD_FILL, T.GOOD_FILL] and dc.top_text == "이번 − 지난 · 최대 +500점", (dc.bar_rects, dc.top_text)
-        assert ch._tips[0] == "2일째 · 이번 시즌 2,500.00점 · 지난 시즌 2,000.00점 · 차이 +500.00점 · 순위 5,000위 / 9,000위", ch._tips[0]
-        assert ch._tips[1] == "3일째 · 이번 시즌 2,550.00점 · 지난 시즌 기록 없음 · 순위 4,500위 / —", ch._tips[1]
+        # 3.16.2 — 두 시즌의 실제 날짜와 실제 점수(이번 시즌 09-10 08:00 시작 · 지난 시즌 08-01 08:00 시작 → 2일째는 9/11 · 8/2)
+        assert ch._tips[0] == "2일째 · 이번 시즌 9/11 2,500.00점 · 지난 시즌 8/2 2,000.00점 · 차이 +500.00점 · 순위 5,000위 / 9,000위", ch._tips[0]
+        assert ch._tips[1] == "3일째 · 이번 시즌 9/12 2,550.00점 · 지난 시즌 8/3 기록 없음 · 순위 4,500위 / —", ch._tips[1]
         assert dc._tips == ch._tips, "막대와 그래프의 그날 한 줄이 다르다"
         ch.grab()
         assert [t for _a, t in ch._hits] == ch._tips, "넘긴 한 줄이 아니라 예전 툴팁이 떴다"
@@ -9815,10 +9816,10 @@ def test_elo_compare_with_last_season_by_elapsed_day():
         ch.leaveEvent(QEvent(QEvent.Type.Leave))
         ch.grab()
         assert ch._hover_i is None and "hover_x" not in ch.marks, "마우스가 나갔는데 세로선이 남았다"
-        sv.buttons[2].click()
+        sv.buttons[1].click()
         _app.processEvents()
         assert dc._values == [4000, None, 4000], dc._values   # 앞서면 양수 · 3일째는 지난 시즌 순위가 없어 빈칸
-        assert ch._tips[0] == "2일째 · 이번 시즌 5,000위 · 지난 시즌 9,000위 · 4,000위 앞섭니다", ch._tips[0]
+        assert ch._tips[0] == "2일째 · 이번 시즌 9/11 5,000위 · 지난 시즌 8/2 9,000위 · 4,000위 앞섭니다", ch._tips[0]
         sv.buttons[0].click()
         _app.processEvents()
         qb = _win.elo_quick_buttons
@@ -9835,11 +9836,11 @@ def test_elo_compare_with_last_season_by_elapsed_day():
         finally:
             config.ELO_QUICK_DAYS = keep_q
         zc.set_span(1, 3)
-        sv.buttons[3].click()
+        sv.buttons[2].click()
         _app.processEvents()
         assert not _win.elo_quick_row.isVisibleTo(_win) and not dc.isVisibleTo(_win), "도달 표인데 빠른 구간·차이 막대가 남았다"
         # 지난 시즌 기록이 없는 구간 — 그래프는 그리되 차이 막대는 없다
-        _win._draw_elo_compare_chart(0, [(1, 2450.0, None), (2, 2500.0, None)], SimpleNamespace(ranks=[]))
+        _win._draw_elo_compare_chart(0, [(1, 2450.0, None), (2, 2500.0, None)], SimpleNamespace(ranks=[], span=_win.elo_pace_shown.span, prev_span=None))
         assert ch.isVisibleTo(_win) and not dc.isVisibleTo(_win), "견줄 지난 시즌 값이 없는데 차이 막대를 띄웠다"
         tip = app_main.elo_cmp_tip("점수", 3, 2550.0, 2050.0, 500.0, 4500, None)
         assert tip.endswith("순위 4,500위 / 1만 위 밖"), "지난 시즌 기록은 있는데 순위가 없으면 1만 위 밖이다"
