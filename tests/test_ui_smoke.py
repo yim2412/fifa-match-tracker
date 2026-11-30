@@ -9795,11 +9795,63 @@ def test_elo_compare_with_last_season_by_elapsed_day():
         sv.buttons[0].click()
         _app.processEvents()
         assert ch.isVisibleTo(_win) and not rt.isVisibleTo(_win) and [x[1] for x in ch._points] == [2500.0, 2550.0, 2600.0]
+        # 3.16.1 조각 3 — 차이 막대 · 그날 한 줄 · 세로선 · 빠른 구간
+        from PySide6.QtGui import QMouseEvent
+        dc = _win.elo_diff_chart
+        assert dc.isVisibleTo(_win) and dc._values == [500.0, None, 500.0], dc._values
+        dc.grab()
+        assert [c for _r, c in dc.bar_rects] == [T.GOOD_FILL, T.GOOD_FILL] and dc.top_text == "+500점", (dc.bar_rects, dc.top_text)
+        assert ch._tips[0] == "2일째 · 이번 시즌 2,500.00점 · 지난 시즌 2,000.00점 · 차이 +500.00점 · 순위 5,000위 / 9,000위", ch._tips[0]
+        assert ch._tips[1] == "3일째 · 이번 시즌 2,550.00점 · 지난 시즌 기록 없음 · 순위 4,500위 / —", ch._tips[1]
+        assert dc._tips == ch._tips, "막대와 그래프의 그날 한 줄이 다르다"
+        ch.grab()
+        assert [t for _a, t in ch._hits] == ch._tips, "넘긴 한 줄이 아니라 예전 툴팁이 떴다"
+        assert "hover_x" not in ch.marks, "마우스를 안 올렸는데 세로선이 있다"
+        area = ch._hits[1][0]
+        ch.mouseMoveEvent(QMouseEvent(QEvent.Type.MouseMove, area.center(), ch.mapToGlobal(area.center().toPoint()).toPointF(),
+                                      Qt.MouseButton.NoButton, Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier))
+        ch.grab()
+        assert ch._hover_i == 1 and ch.marks.get("hover_x") == ch._hover_xs[1], (ch._hover_i, ch.marks.get("hover_x"))
+        ch.leaveEvent(QEvent(QEvent.Type.Leave))
+        ch.grab()
+        assert ch._hover_i is None and "hover_x" not in ch.marks, "마우스가 나갔는데 세로선이 남았다"
+        sv.buttons[2].click()
+        _app.processEvents()
+        assert dc._values == [4000, None, 4000], dc._values   # 앞서면 양수 · 3일째는 지난 시즌 순위가 없어 빈칸
+        assert ch._tips[0] == "2일째 · 이번 시즌 5,000위 · 지난 시즌 9,000위 · 4,000위 앞섭니다", ch._tips[0]
+        sv.buttons[0].click()
+        _app.processEvents()
+        qb = _win.elo_quick_buttons
+        assert _win.elo_quick_row.isVisibleTo(_win) and [b.text() for b in qb.values()] == ["겹친 날", "최근 7일", "전체"]
+        qb["all"].click()
+        assert zc.span() == (0, 3) and [x[0] for x in ch._points] == ["1일", "2일", "3일", "5일"], zc.span()
+        qb["overlap"].click()
+        assert zc.span() == (1, 3), zc.span()
+        keep_q = config.ELO_QUICK_DAYS
+        try:
+            config.ELO_QUICK_DAYS = 3                      # 기본값이 아닌 값으로 — 상수 배선을 잰다(5일째 − 3 < k → 3·5일째)
+            qb["recent"].click()
+            assert zc.span() == (2, 3), zc.span()
+        finally:
+            config.ELO_QUICK_DAYS = keep_q
+        zc.set_span(1, 3)
+        sv.buttons[3].click()
+        _app.processEvents()
+        assert not _win.elo_quick_row.isVisibleTo(_win) and not dc.isVisibleTo(_win), "도달 표인데 빠른 구간·차이 막대가 남았다"
+        # 지난 시즌 기록이 없는 구간 — 그래프는 그리되 차이 막대는 없다
+        _win._draw_elo_compare_chart(0, [(1, 2450.0, None), (2, 2500.0, None)], SimpleNamespace(ranks=[]))
+        assert ch.isVisibleTo(_win) and not dc.isVisibleTo(_win), "견줄 지난 시즌 값이 없는데 차이 막대를 띄웠다"
+        tip = app_main.elo_cmp_tip("점수", 3, 2550.0, 2050.0, 500.0, 4500, None)
+        assert tip.endswith("순위 4,500위 / 1만 위 밖"), "지난 시즌 기록은 있는데 순위가 없으면 1만 위 밖이다"
+        sv.buttons[0].click()
+        _app.processEvents()
         # 이번 시즌으로 돌아오면 날짜 축·컷이 돌아온다
         _win.seg_elo_cmp.buttons[0].click()
         _app.processEvents()
         assert ch._refs and ch._x_dates is not None and not _win.lb_elo_cmp.isVisibleTo(_win)
         assert not _win.seg_elo_view.isVisibleTo(_win), "이번 시즌인데 견주기 보기 칩이 남았다"
+        assert not _win.elo_diff_chart.isVisibleTo(_win) and not _win.elo_quick_row.isVisibleTo(_win), \
+            "이번 시즌인데 차이 막대·빠른 구간이 남았다"
         assert len(ch._axis.ticks) > 3 and ch._axis.ticks[1] - ch._axis.ticks[0] == 100, ch._axis.ticks   # 이번 시즌도 100점마다
         assert _win.zoom_elo.isVisibleTo(_win), "돌아왔는데 확대 막대가 숨은 채다"
         assert not zc.isVisibleTo(_win), "이번 시즌인데 견주기 구간 막대가 남았다"
@@ -17061,6 +17113,9 @@ def test_68_price_week_tab_ready_empty_and_colors():
         assert colors == [T.GOOD_FILL, T.BAD_FILL], colors   # 어제 오름 · 오늘 내림
         up_rect, down_rect = (r for r, _c in _win.chart_price_week.bar_rects)
         assert up_rect.bottom() <= down_rect.top() + 0.5, "오름은 0 위 · 내림은 0 아래"
+        # 3.16.1 이 막대에 글자 꼴 인자를 더했다 — 시세 화면은 예전 그대로 % (기본값이 바뀌면 여기서 빨개진다)
+        assert _win.chart_price_week.top_text.endswith("%") and all("%" in s for s in _win.chart_price_week._tips), \
+            (_win.chart_price_week.top_text, _win.chart_price_week._tips)
         t = _win.tbl_price_week
         cols = _win.PRICE_WEEK_COLUMNS
         assert t.rowCount() == config.C6_TOP_N and t.item(0, cols.index("변화")).text() == "+10.0%"

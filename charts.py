@@ -318,6 +318,10 @@ class AreaTrendChart(_Chart):
         self._legend: tuple = ()
         self._headline: str | None = None
         self.marks: dict = {}
+        self._tips: list[str] | None = None
+        self._hover_line = False
+        self._hover_i: int | None = None
+        self._hover_xs: list[float] = []
 
     def set_data(self, points: list[tuple[str, float, int | None]], *, axis: Axis = PCT_AXIS,
                  avg: bool = True, baseline: float | None = None, ma: list[float | None] | None = None,
@@ -325,8 +329,13 @@ class AreaTrendChart(_Chart):
                  x_dates: list | None = None, weak: list[bool] | None = None,
                  avg_weights: list[int] | None = None, ranks: list[int | None] | None = None,
                  band: list[tuple[float, float] | None] | None = None, color: str | None = None,
-                 legend=(), headline: str | None = None, ma_color: str | None = None, ma_dashed: bool = False) -> None:
+                 legend=(), headline: str | None = None, ma_color: str | None = None, ma_dashed: bool = False,
+                 tips: list[str] | None = None, hover_line: bool = False) -> None:
         self._points = list(points)
+        if tips is not None and len(tips) != len(self._points):
+            raise ValueError(f"tips 길이 {len(tips)} != 점 {len(self._points)}")
+        self._tips = list(tips) if tips is not None else None
+        self._hover_line, self._hover_i = hover_line, None
         self._ma_color, self._ma_dashed = ma_color, ma_dashed
         if band is not None and len(band) != len(self._points):
             raise ValueError(f"band 길이 {len(band)} != 점 {len(self._points)}")
@@ -562,7 +571,33 @@ class AreaTrendChart(_Chart):
                 tip += f" · {self._ranks[i]:,}위"
             if self._weak and self._weak[i]:
                 tip += " · 표본 부족"
+            if self._tips is not None:       # 부르는 쪽이 그날 한 줄을 통째로 준다(3.16.1 견주기 — 차이·두 시즌 순위)
+                tip = self._tips[i]
             self._hits.append((QRectF(bx, top, bw, foot - top), tip))
+        self._hover_xs = xs
+        if self._hover_i is not None and self._hover_i < n:   # _hover_i 는 hover_line 일 때만 생긴다(mouseMoveEvent)
+            hx = xs[self._hover_i]          # 마우스를 올린 날 세로선 — 두 시즌 값을 같은 날로 읽게
+            pen = QPen(_color(T.TEXT_DIM, 0.6), 1)
+            pen.setStyle(Qt.PenStyle.DashLine)
+            p.setPen(pen)
+            p.drawLine(QPointF(hx, top), QPointF(hx, bottom))
+            self.marks["hover_x"] = hx
+
+    def mouseMoveEvent(self, event) -> None:
+        super().mouseMoveEvent(event)
+        if not getattr(self, "_hover_line", False):
+            return
+        pos = event.position()
+        hit = next((i for i, (area, _t) in enumerate(self._hits) if area.contains(pos)), None)
+        if hit != self._hover_i:
+            self._hover_i = hit
+            self.update()
+
+    def leaveEvent(self, event) -> None:
+        if getattr(self, "_hover_line", False) and self._hover_i is not None:
+            self._hover_i = None
+            self.update()
+        super().leaveEvent(event)
 
     def _x_positions(self, left: float, width: float) -> list[float]:
         """점마다 x — 날짜가 있으면 날짜 간격, 없으면 순번 간격."""
@@ -1035,12 +1070,16 @@ class SignedBarChart(_Chart):
         self._labels: list[str] = []
         self._values: list[float] = []
         self._tips: list[str] = []
+        self._fmt = "{:+.1f}%"
         self._empty_text = empty_text
         self.bar_rects: list[tuple[QRectF, str]] = []
 
-    def set_data(self, labels: list[str], values: list[float], tips: list[str] | None = None) -> None:
-        self._labels, self._values = list(labels), list(values)
-        self._tips = list(tips) if tips is not None else [f"{lb} · {v:+.1f}%" for lb, v in zip(labels, values)]
+    def set_data(self, labels: list[str], values: list[float | None], tips: list[str] | None = None,
+                 fmt: str = "{:+.1f}%") -> None:
+        """values 의 None 은 막대 없는 빈칸(3.16.1 견주기 — 한 시즌만 기록이 있는 날). fmt 는 위 끝 글자와 기본 툴팁."""
+        self._labels, self._values, self._fmt = list(labels), list(values), fmt
+        self._tips = list(tips) if tips is not None else [
+            f"{lb} · {fmt.format(v)}" if v is not None else lb for lb, v in zip(labels, values)]
         self.update()
 
     def paintEvent(self, event) -> None:
@@ -1058,7 +1097,7 @@ class SignedBarChart(_Chart):
         bottom = h - mb
         half = max((bottom - mt) / 2, 1)
         zero = mt + half
-        vmax = max(abs(v) for v in self._values) or 1.0
+        vmax = max((abs(v) for v in self._values if v is not None), default=0.0) or 1.0
         n = len(self._values)
         slot = (w - ml - mr) / n
         bar = max(3.0, min(BAR_MAX, slot * 0.7))
@@ -1066,7 +1105,7 @@ class SignedBarChart(_Chart):
         p.drawLine(QPointF(ml, zero), QPointF(w - mr, zero))
         for i, v in enumerate(self._values):
             x = ml + slot * i + (slot - bar) / 2
-            bh = half * abs(v) / vmax
+            bh = half * abs(v) / vmax if v is not None else 0
             if bh > 0:
                 col = T.GOOD_FILL if v > 0 else T.BAD_FILL
                 rect = QRectF(x, zero - bh, bar, bh) if v > 0 else QRectF(x, zero, bar, bh)
@@ -1081,7 +1120,8 @@ class SignedBarChart(_Chart):
         for i in range(0, n, step):
             p.drawText(QRectF(ml + slot * i - slot * (step - 1) / 2, bottom + 4, slot * step, fm.height()),
                        Qt.AlignmentFlag.AlignCenter, self._labels[i])
-        p.drawText(QRectF(ml, 0, w - ml - mr, mt), Qt.AlignmentFlag.AlignLeft, f"+{vmax:.1f}%")
+        self.top_text = self._fmt.format(vmax)   # 테스트가 읽는다
+        p.drawText(QRectF(ml, 0, w - ml - mr, mt), Qt.AlignmentFlag.AlignLeft, self.top_text)
 
 
 class HistogramChart(_Chart):
