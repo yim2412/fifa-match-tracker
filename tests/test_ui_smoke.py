@@ -9756,6 +9756,11 @@ def test_elo_compare_with_last_season_by_elapsed_day():
         assert _win.lb_elo_cmp.isVisibleTo(_win)
         assert "점수는 2,600.00" not in t, "표에 쓴 값을 글로 또 적었다"
         assert "8월 2일(2일째)부터" in t and "40일 동안" in t and "2,100.00점입니다" in t, t
+        # 3.16.3 P4 — 진행률이 기본인데 이번 시즌 종료일을 몰라 일수로 돌아갔다: 칸을 잠그고 까닭 한 줄
+        ax = _win.seg_elo_axis
+        assert ax.isVisibleTo(_win) and not _win.elo_cmp_by_pct and ax.current() == 1 and not ax.buttons[0].isEnabled(), \
+            "길이를 모르는데 진행률 칸이 골라져 있다"
+        assert t.startswith("이번 시즌 종료일을 몰라 진행률 대신 시즌 시작부터 며칠째로 견줍니다."), t
         # 3.16.1 조각 2 — 보기 칩 [점수 | 순위 | 점수별 도달] (구간은 2·3·5일째) · 3.16.2 에 [구간 시작 대비] 를 뺐다
         sv = _win.seg_elo_view
         assert sv.isVisibleTo(_win) and sv.current() == 0 and not _win.tbl_elo_reach.isVisibleTo(_win)
@@ -9765,9 +9770,10 @@ def test_elo_compare_with_last_season_by_elapsed_day():
         assert [x[1] for x in ch._points] == [-5000, -4500, -4000] and ch._ma == [-9000, None, -8000], (ch._points, ch._ma)
         assert isinstance(ch._axis, charts.RankAxis) and ch._axis.text(-4000) == "4,000위" and ch._headline == "4,000위"
         # 1만 위 밖인 날(순위 None)은 본 선에서 빠진다 — 그날 점수가 있어도
-        fake = SimpleNamespace(ranks=[(2, 5000, 9000), (3, None, None), (5, 4000, 8000)],
-                               span=_win.elo_pace_shown.span, prev_span=_win.elo_pace_shown.prev_span)
-        _win._draw_elo_compare_chart(1, [(2, 2500.0, 2000.0), (3, 2550.0, None), (5, 2600.0, 2100.0)], fake)
+        fake = SimpleNamespace(span=_win.elo_pace_shown.span, prev_span=_win.elo_pace_shown.prev_span)
+        _D = app_main.CmpDay
+        _win._draw_elo_compare_chart(1, [_D(2, 2500.0, 2000.0, 2, 5000, 9000, None, "2일"), _D(3, 2550.0, None, 3, None, None, None, "3일"),
+                                         _D(5, 2600.0, 2100.0, 5, 4000, 8000, None, "5일")], fake)
         assert [x[0] for x in ch._points] == ["2일", "5일"] and ch._ma == [-9000, -8000], (ch._points, ch._ma)
         sv.buttons[2].click()
         _app.processEvents()
@@ -9840,7 +9846,8 @@ def test_elo_compare_with_last_season_by_elapsed_day():
         _app.processEvents()
         assert not _win.elo_quick_row.isVisibleTo(_win) and not dc.isVisibleTo(_win), "도달 표인데 빠른 구간·차이 막대가 남았다"
         # 지난 시즌 기록이 없는 구간 — 그래프는 그리되 차이 막대는 없다
-        _win._draw_elo_compare_chart(0, [(1, 2450.0, None), (2, 2500.0, None)], SimpleNamespace(ranks=[], span=_win.elo_pace_shown.span, prev_span=None))
+        _win._draw_elo_compare_chart(0, [app_main.CmpDay(1, 2450.0, None, 1, label="1일"), app_main.CmpDay(2, 2500.0, None, 2, label="2일")],
+                                     SimpleNamespace(span=_win.elo_pace_shown.span, prev_span=None))
         assert ch.isVisibleTo(_win) and not dc.isVisibleTo(_win), "견줄 지난 시즌 값이 없는데 차이 막대를 띄웠다"
         tip = app_main.elo_cmp_tip("점수", 3, 2550.0, 2050.0, 500.0, 4500, None)
         assert tip.endswith("순위 4,500위 / 1만 위 밖"), "지난 시즌 기록은 있는데 순위가 없으면 1만 위 밖이다"
@@ -9875,6 +9882,115 @@ def test_elo_compare_with_last_season_by_elapsed_day():
         _win.seg_elo_view.set_current(0)
         _win._settings().remove(_win.ELO_VIEW_KEY)
         _win._render_elo()
+
+
+def test_elo_compare_by_progress_3163():
+    """3.16.3 — 견주기 기본은 진행률: 이번 시즌 20일(공지 09-10~09-30) 대 지난 시즌 40일 → 이번 k일째 = 지난 2k일째.
+    같은 일수로 짝지으면 1일째부터 겹치지만 진행률 짝은 3일째부터 겹친다 — 처음 구간·[겹친 날]·고른 구간 줄이 같은 짝을 보는지."""
+    from datetime import date as _d
+    keep = (_win._rank_seasons, dict(_win._elo), config.WEB_DATA, config.RANK_COLLECT)
+    st = _win._settings()
+    keep_notice = (st.value("season/end"), st.value("season/start"))
+    try:
+        config.WEB_DATA, config.RANK_COLLECT = True, True
+        _win._rank_seasons = [sn.Season(90, "시즌 3", _d(2026, 8, 1), _d(2026, 9, 10))]   # 지난 시즌 08-01 08:00~09-10 08:00(40일)
+        st.setValue("season/end", "2026-09-30")
+        st.setValue("season/start", "2026-09-10")
+        st.remove(_win.ELO_AXIS_KEY)                                 # 저장 없음 → 진행률
+        rows = _elo_rows([("2026-08-01T10:00:00", 2000.0, 9000, "search"),    # 지난 시즌 1일째
+                          ("2026-08-06T10:00:00", 2200.0, 7000, "search"),    # 6일째
+                          ("2026-08-10T10:00:00", 2300.0, 6000, "search"),    # 10일째
+                          ("2026-09-10T09:00:00", 2450.0, 6000, "snapshot"),  # 이번 1일째 → 지난 2일째(기록 없음)
+                          ("2026-09-11T10:00:00", 2500.0, 5000, "snapshot"),  # 2일째 → 4일째(기록 없음)
+                          ("2026-09-12T10:00:00", 2550.0, 4500, "snapshot"),  # 3일째 → 6일째
+                          ("2026-09-14T10:00:00", 2600.0, 4000, "snapshot")])  # 5일째 → 10일째
+        _win._on_elo_ready(_OUID, _elo_data(rows, {}))
+        _win._go_page("승률 그래프", "점수·예측")
+        _win.seg_elo_cmp.buttons[1].click()
+        _app.processEvents()
+        ch, zc, ax = _win.elo_chart, _win.zoom_elo_cmp, _win.seg_elo_axis
+        assert _win.elo_cmp_by_pct and ax.isVisibleTo(_win) and ax.current() == 0 and ax.buttons[0].isEnabled()
+        assert [b.text() for b in ax.buttons] == ["진행률", "일수"]
+        assert "시즌 진행률" in _win.gb_elo.title(), _win.gb_elo.title()
+        assert zc._labels == ["5%", "10%", "15%", "25%"], zc._labels
+        assert zc.span() == (2, 3), "처음 구간이 진행률 짝이 겹치는 날(3일째)부터가 아니다(같은 일수 짝을 봤다)"
+        assert [(x[0], x[1]) for x in ch._points] == [("15%", 2550.0), ("25%", 2600.0)] and ch._ma == [2200.0, 2300.0], \
+            (ch._points, ch._ma)
+        # P5 — 머리가 진행률 · 두 시즌의 날째와 실제 날짜가 서로 다르다(글자 "15%" 에서 날을 다시 읽으면 15일째 9/24 가 된다)
+        assert ch._tips[0] == "15% · 이번 시즌 3일째 9/12 2,550.00점 · 지난 시즌 6일째 8/6 2,200.00점 · 차이 +350.00점 · 순위 4,500위 / 7,000위", \
+            ch._tips[0]
+        assert _win.elo_diff_chart._values == [350.0, 300.0], _win.elo_diff_chart._values
+        sp = _win.elo_span_shown                                     # 고른 구간 줄도 진행률 짝(R1)
+        assert (sp.lo, sp.hi, sp.prev, sp.pairs, sp.gap, sp.prev_rank) == (3, 5, (2200.0, 2300.0), 2, 325.0, (7000, 6000)), sp
+        tb = _win.tbl_elo_cmp
+        last = [tb.item(tb.rowCount() - 1, c).text() for c in range(tb.columnCount())]
+        assert last[0] == "고른 구간(3~5일째)" and last[3] == "같은 진행률 평균 +325점(2일)", last
+        qb = _win.elo_quick_buttons
+        qb["all"].click()
+        assert zc.span() == (0, 3)
+        qb["overlap"].click()
+        assert zc.span() == (2, 3), "[겹친 날] 이 같은 일수 짝의 지난 값을 봤다(R2)"
+        # [순위] 칩도 같은 짝 — 지난 값은 6·10일째 순위
+        _win.seg_elo_view.buttons[1].click()
+        _app.processEvents()
+        assert [x[1] for x in ch._points] == [-4500, -4000] and ch._ma == [-7000, -6000], (ch._points, ch._ma)
+        # [점수별 도달] — 진행률 %(날째) · 차이 %p
+        _win.seg_elo_view.buttons[2].click()
+        _app.processEvents()
+        rt = _win.tbl_elo_reach
+        reach = [[rt.item(r, c).text() for c in range(rt.columnCount())] for r in range(rt.rowCount())]
+        # 2,300: 이번 1일째(1/20 = 5%) · 지난 10일째(10/40 = 25%) → 20%p 빠릅니다
+        assert ["2,300점", "진행률 5%(1일째)", "진행률 25%(10일째)", "20%p 빠릅니다"] in reach, reach
+        _check_elisions([rt])
+        _win.seg_elo_view.buttons[0].click()
+        _app.processEvents()
+        # [일수] 로 바꾸면 같은 날째 짝 · 이름으로 저장 · 처음 구간은 다시(1일째부터 겹친다)
+        ax.buttons[1].click()
+        _app.processEvents()
+        assert st.value(_win.ELO_AXIS_KEY) == "일수" and not _win.elo_cmp_by_pct, st.value(_win.ELO_AXIS_KEY)
+        assert zc._labels == ["1일", "2일", "3일", "5일"] and zc.span() == (0, 3), (zc._labels, zc.span())
+        assert "시즌 시작부터 며칠째" in _win.gb_elo.title()
+        assert ch._tips[0].startswith("1일째 · 이번 시즌 9/10 2,450.00점 · 지난 시즌 8/1 2,000.00점"), ch._tips[0]
+        assert _win.elo_axis_index("일수") == 1 and _win.elo_axis_index(None) == 0 and _win.elo_axis_index("x") == 0
+        ax.buttons[0].click()
+        _app.processEvents()
+        assert st.value(_win.ELO_AXIS_KEY) == "진행률" and _win.elo_cmp_by_pct
+        # 공지가 없어 길이를 모르면 일수로 돌아가도 저장 값은 그대로(길이가 생기면 다시 진행률)
+        st.remove("season/end")
+        st.remove("season/start")
+        _win._draw_elo_chart()
+        assert not _win.elo_cmp_by_pct and ax.current() == 1 and st.value(_win.ELO_AXIS_KEY) == "진행률"
+        assert _win.lb_elo_cmp.text().startswith("이번 시즌 종료일을 몰라"), _win.lb_elo_cmp.text()
+        assert not ax.buttons[0].isEnabled() and ax.buttons[0].toolTip().startswith("이번 시즌 종료일을 몰라"), \
+            "잠긴 진행률 칸에 까닭 툴팁이 없다"
+    finally:
+        _win._rank_seasons, _win._elo, config.WEB_DATA, config.RANK_COLLECT = keep
+        for k, v in zip(("season/end", "season/start"), keep_notice):
+            st.remove(k) if v is None else st.setValue(k, v)
+        st.remove(_win.ELO_AXIS_KEY)
+        _win.zoom_elo_cmp.set_labels([], None)   # 같은 글자·같은 계정이면 다음 테스트가 고른 구간을 이어받는다
+        _win.seg_elo_cmp.set_current(0)
+        _win.seg_elo_view.set_current(0)
+        _win._settings().remove(_win.ELO_VIEW_KEY)
+        _win._render_elo()
+
+
+def test_elo_axis_note_and_tip_3163():
+    from types import SimpleNamespace as _NS
+    p = _NS(state="ok", prev_days=None)
+    assert app_main.elo_axis_note(p, 56) == "지난 시즌 길이를 몰라 진행률 대신 시즌 시작부터 며칠째로 견줍니다."
+    assert app_main.elo_axis_note(_NS(state="none", prev_days=None), None) == "", "시즌표 글과 같은 말을 두 번 적었다"
+    assert app_main.elo_axis_note(_NS(state="ok", prev_days=49), 56) == ""
+    tip = app_main.elo_cmp_tip("점수", 33, 4204.05, 4100.0, 104.05, 300, 350, None, None, 29, 59, True)
+    assert tip == "59% (추정 길이) · 이번 시즌 33일째 4,204.05점 · 지난 시즌 29일째 4,100.00점 · 차이 +104.05점 · 순위 300위 / 350위", tip
+    # 100% 를 넘은 날은 글자가 겹치지 않는다(R8)
+    pace = _NS(prev_days=2, curve=[(1, 10.0, None), (2, 11.0, None), (3, 12.0, None)], ranks=[], prev_by_day={})
+    assert [c.label for c in app_main.elo_cmp_days(pace, 2, True)] == ["50%", "100%", "100%+1일"]
+    tip = app_main.elo_cmp_tip("점수", 3, 12.0, None, None, None, None, None, None, 2, "100%+1일")
+    assert tip.startswith("100%+1일 · 이번 시즌 3일째 12.00점 · 지난 시즌 2일째 기록 없음"), "툴팁 머리가 가로축 글자와 다르다"
+    # 기록 첫날이라 그 전에 닿았을 수 있으면 % 쪽에도 "이전" — %p 는 내지 않는다
+    m = app_main.core.Milestone(2000, 1, False, 25, True, 5, 60)
+    assert app_main.elo_reach_rows([m], by_pct=True) == [["2,000점", "진행률 5%(1일째)", "진행률 60% 이전(25일째 이전)", "—"]]
 
 
 def test_elo_empty_states_by_cause():

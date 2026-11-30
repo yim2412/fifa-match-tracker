@@ -2329,10 +2329,58 @@ ELO_REACH_COLUMNS = ["점수", "이번 시즌", "지난 시즌", "차이"]
 ELO_DIFF_FMT = {"점수": "{:+,.0f}점", "순위": "{:+,.0f}위"}   # 차이 막대 위 끝 글자
 
 
+@dataclass
+class CmpDay:
+    """견주기 그래프 한 점(3.16.3) — 이번 시즌 날 k 대 지난 시즌 날 k_prev. 일수 기준이면 k_prev == k 이고 pct 는 None.
+    그래프·차이 막대·툴팁·고른 구간·빠른 구간이 모두 이 목록 하나를 본다(검토 R1·R2 — 따로 짝지으면 서로 어긋났다)."""
+    k: int
+    cur: float
+    prev: float | None
+    k_prev: int
+    rank: int | None = None
+    prev_rank: int | None = None
+    pct: int | None = None
+    label: str = ""
+
+
+ELO_AXES = ("진행률", "일수")   # 견주기 가로축(3.16.3) — 이름으로 저장한다
+
+
+def elo_cmp_days(p, length: int | None, by_pct: bool) -> list[CmpDay]:
+    """`EloPace` → 이번 시즌 기록이 있는 날마다 견줄 짝. by_pct 면 같은 진행률의 지난 시즌 날(`elo_progress_pairs`), 아니면 같은 날째.
+    100% 를 넘은 날(공지보다 늦게 이어진 시즌)은 글자가 모두 "100%" 로 겹치지 않게 넘은 날 수를 붙인다(검토 R8)."""
+    if p is None:
+        return []
+    if by_pct:
+        out = []
+        for x in core.elo_progress_pairs(p, length):
+            if x.cur is None:
+                continue
+            pct = core.share_pct(x.k, length)
+            label = f"{pct}%" if x.k <= length else f"100%+{x.k - length}일"
+            out.append(CmpDay(x.k, x.cur, x.prev, x.k_prev, x.cur_rank, x.prev_rank, pct, label))
+        return out
+    rk = {k: (r, rb) for k, r, rb in p.ranks}
+    return [CmpDay(k, a, b, k, *rk.get(k, (None, None)), None, f"{k}일") for k, a, b in p.curve if a is not None]
+
+
+def elo_axis_note(p, length: int | None) -> str:
+    """진행률을 골랐는데 일수로 돌아갈 때 한 줄(P4 · R5). 지난 시즌이 시즌표에 없으면 표 아래 글이 이미 말해서 비운다."""
+    if p is None or p.state == "none":
+        return ""
+    if not length:
+        return "이번 시즌 종료일을 몰라 진행률 대신 시즌 시작부터 며칠째로 견줍니다."
+    if not p.prev_days:
+        return "지난 시즌 길이를 몰라 진행률 대신 시즌 시작부터 며칠째로 견줍니다."
+    return ""
+
+
 def elo_cmp_tip(view: str, k: int, v: float, m: float | None, d: float | None, r: int | None, rb: int | None,
-                cur_day: date | None = None, prev_day: date | None = None) -> str:
+                cur_day: date | None = None, prev_day: date | None = None, k_prev: int | None = None,
+                pct: int | None = None, estimated: bool = False) -> str:
     """견주기 그래프·차이 막대의 그날 한 줄 — 두 시즌의 실제 날짜와 실제 값 · 차이 · 두 시즌 순위. 순위 칩의 v·m 은 −순위다.
-    3.16.2 사용자 "실제 점수로 표기되어서 그 점수를 비교" — 날짜를 붙여 'N일째' 가 두 시즌에서 언제였는지 보인다."""
+    3.16.2 사용자 "실제 점수로 표기되어서 그 점수를 비교" — 날짜를 붙여 'N일째' 가 두 시즌에서 언제였는지 보인다.
+    pct 를 주면(3.16.3 진행률 기준) 머리가 진행률이고 두 시즌의 날째를 따로 적는다 — 짝지은 날이 서로 다르다."""
     def when(day):
         return f"{day.month}/{day.day} " if day is not None else ""
     if view == "순위":
@@ -2341,33 +2389,44 @@ def elo_cmp_tip(view: str, k: int, v: float, m: float | None, d: float | None, r
     else:
         cur, prev = f"{v:,.2f}점", (f"{m:,.2f}점" if m is not None else "기록 없음")
         gap = f"차이 {d:+,.2f}점" if d is not None else ""
-    out = f"{k}일째 · 이번 시즌 {when(cur_day)}{cur} · 지난 시즌 {when(prev_day)}{prev}" + (f" · {gap}" if gap else "")
+    if pct is not None:                      # 글자(가로축과 같은 "100%+1일")를 받으면 그대로 · 숫자면 "N%"
+        head = pct if isinstance(pct, str) else f"{pct}%"
+        out = (f"{head}{' (추정 길이)' if estimated else ''} · 이번 시즌 {k}일째 {when(cur_day)}{cur}"
+               f" · 지난 시즌 {k_prev}일째 {when(prev_day)}{prev}")
+    else:
+        out = f"{k}일째 · 이번 시즌 {when(cur_day)}{cur} · 지난 시즌 {when(prev_day)}{prev}"
+    out += f" · {gap}" if gap else ""
     if view != "순위" and (r is not None or rb is not None):
         prev_rank = f"{rb:,}위" if rb is not None else ("1만 위 밖" if m is not None else "—")   # 기록은 있는데 순위가 없으면 밖
         out += f" · 순위 {f'{r:,}위' if r is not None else '1만 위 밖'} / {prev_rank}"
     return out
 
 
-def _reach_cell(k, before: bool, missing: str) -> str:
+def _reach_cell(k, before: bool, missing: str, pct: int | None = None) -> str:
     if k is None:
         return missing
+    if pct is not None:                      # 기록 첫날이면 % 도 확정이 아니다
+        return f"진행률 {pct}% 이전({k}일째 이전)" if before else f"진행률 {pct}%({k}일째)"
     return f"{k}일째 이전" if before else f"{k}일째"
 
 
-def elo_reach_rows(ms, prev_known: bool = True) -> list[list[str]]:
+def elo_reach_rows(ms, prev_known: bool = True, by_pct: bool = False) -> list[list[str]]:
     """[점수별 도달] 표(`sessions.elo_milestones`) — 높은 점수부터. 기록이 그날부터라 실제 날을 모르면 "N일째 이전".
-    지난 시즌 기록이 아예 없으면(prev_known 거짓) "닿지 못함" 이 아니라 "기록 없음"."""
+    지난 시즌 기록이 아예 없으면(prev_known 거짓) "닿지 못함" 이 아니라 "기록 없음".
+    by_pct(3.16.3 P6)면 "진행률 N%(k일째)" 로 적고 차이는 화면에 적은 두 % 의 차이(%p · 검토 R10)."""
     rows = []
     for m in ms:
-        g = m.gap
-        gap = "—" if g is None else (f"{g}일 늦습니다" if g > 0 else f"{-g}일 빠릅니다" if g < 0 else "같은 날입니다")
-        rows.append([f"{m.score:,}점", _reach_cell(m.cur, m.cur_before, "아직"),
-                     _reach_cell(m.prev, m.prev_before, "닿지 못함" if prev_known else "기록 없음"), gap])
+        g, unit, same = (m.gap_pp, "%p", "같은 진행률입니다") if by_pct else (m.gap, "일", "같은 날입니다")
+        gap = "—" if g is None else (f"{g}{unit} 늦습니다" if g > 0 else f"{-g}{unit} 빠릅니다" if g < 0 else same)
+        cp, pp = (m.cur_pct, m.prev_pct) if by_pct else (None, None)
+        rows.append([f"{m.score:,}점", _reach_cell(m.cur, m.cur_before, "아직", cp),
+                     _reach_cell(m.prev, m.prev_before, "닿지 못함" if prev_known else "기록 없음", pp), gap])
     return rows
 
 
-def elo_pace_rows(s) -> list[list[str]]:
-    """[지난 시즌과 견주기] 비교 요약 표(`sessions.elo_pace_summary`) — 같은 일수 · 같은 진행률 · 고른 구간. 낼 줄이 없으면 빈 목록."""
+def elo_pace_rows(s, by_pct: bool = False) -> list[list[str]]:
+    """[지난 시즌과 견주기] 비교 요약 표(`sessions.elo_pace_summary`) — 같은 일수 · 같은 진행률 · 고른 구간. 낼 줄이 없으면 빈 목록.
+    by_pct 면 고른 구간의 평균 차이가 진행률 짝끼리라 글도 그렇게(검토 R1)."""
     rows = []
     if s.same_day is not None:
         r = s.same_day
@@ -2378,7 +2437,7 @@ def elo_pace_rows(s) -> list[list[str]]:
         rows.append([label, _pace_cell(r.elo, r.rank, r.k), _pace_cell(r.prev_elo, r.prev_rank, r.k_prev), _pace_gap(r)])
     if s.span is not None:
         sp = s.span
-        gap = f"같은 날 평균 {sp.gap:+,.0f}점({sp.pairs}일)" if sp.pairs else "—"
+        gap = f"{'같은 진행률' if by_pct else '같은 날'} 평균 {sp.gap:+,.0f}점({sp.pairs}일)" if sp.pairs else "—"
         rows.append([f"고른 구간({sp.lo}~{sp.hi}일째)", _span_move(sp.cur, sp.cur_rank), _span_move(sp.prev, sp.prev_rank), gap])
     return rows
 
@@ -5483,6 +5542,11 @@ class MainWindow(QMainWindow):
         [순위] 로 열렸다. 모르는 값(옛 번호 포함)은 [점수]."""
         return cls.ELO_VIEWS.index(saved) if saved in cls.ELO_VIEWS else 0
     ELO_VIEW_KEY = "elo/cmp_view"
+    ELO_AXIS_KEY = "elo/cmp_axis"   # 3.16.3 — 없으면 진행률
+
+    @staticmethod
+    def elo_axis_index(saved) -> int:
+        return ELO_AXES.index(saved) if saved in ELO_AXES else 0
 
     def _build_elo_tab(self) -> QWidget:
         """승률 그래프 [점수·예측] 탭 — ELO(랭킹 점수) 지금 시즌만(시즌 필터와 무관). 읽기는 EloLoader,
@@ -5529,7 +5593,13 @@ class MainWindow(QMainWindow):
         self.seg_elo_view = Segmented(list(self.ELO_VIEWS), self.elo_view_index(self._settings().value(self.ELO_VIEW_KEY)))
         self.seg_elo_view.changed.connect(self._on_elo_view_changed)
         self.seg_elo_view.setVisible(False)
+        # 가로축 기준(3.16.3) — [진행률 | 일수] · 길이를 모르면 진행률 칸을 잠그고 일수로 그린다(저장 값은 그대로)
+        self.seg_elo_axis = Segmented(list(ELO_AXES), self.elo_axis_index(self._settings().value(self.ELO_AXIS_KEY)))
+        self.seg_elo_axis.changed.connect(self._on_elo_axis_changed)
+        self.seg_elo_axis.setVisible(False)
+        self.elo_cmp_by_pct = False   # 테스트가 읽는다(마지막으로 그린 기준)
         vrow = QHBoxLayout()
+        vrow.addWidget(self.seg_elo_axis)
         vrow.addWidget(self.seg_elo_view)
         vrow.addStretch(1)
         ev.addLayout(vrow)
@@ -5570,7 +5640,7 @@ class MainWindow(QMainWindow):
         qrow.addStretch(1)
         self.elo_quick_row.setVisible(False)
         ev.addWidget(self.elo_quick_row)
-        self._elo_cmp_days: list = []   # 견주기 구간 막대의 날 [(k, 이번, 지난)] — 빠른 구간이 읽는다
+        self._elo_cmp_days: list = []   # 견주기 구간 막대의 날 [CmpDay] — 빠른 구간이 읽는다
         # 55 점수 리포트(R1~R3) — 하루 점이 R_MIN_POINTS 미만이면 숨김
         self.lb_elo_report = QLabel("")
         self.lb_elo_report.setWordWrap(True)
@@ -16999,7 +17069,8 @@ class MainWindow(QMainWindow):
     def _on_elo_cmp_changed(self) -> None:
         """[이번 시즌 | 지난 시즌과 견주기] — 견주기는 가로축이 날짜가 아니라 경과 일수라 확대 막대를 숨긴다."""
         cmp = self.seg_elo_cmp.current() == 1
-        self.gb_elo.setTitle("ELO(랭킹 점수): 이번 시즌과 지난 시즌 (시즌 시작부터 며칠째)" if cmp else self._elo_title)
+        if not cmp:                          # 견주기 제목은 기준(진행률·일수)을 아는 _draw_elo_compare 가 단다
+            self.gb_elo.setTitle(self._elo_title)
         self.zoom_elo.setVisible(not cmp and len(self._elo_points()) >= 3)
         if not cmp:
             self.zoom_elo_cmp.setVisible(False)   # 견주기면 _draw_elo_compare 가 점 수로 정한다
@@ -17009,6 +17080,7 @@ class MainWindow(QMainWindow):
             self.elo_diff_chart.setVisible(False)
             self.elo_quick_row.setVisible(False)
         self.seg_elo_view.setVisible(cmp)
+        self.seg_elo_axis.setVisible(cmp)
         self.lb_elo_cmp.setVisible(cmp)
         self.tbl_elo_cmp.setVisible(cmp)
         self._draw_elo_chart()
@@ -17059,12 +17131,21 @@ class MainWindow(QMainWindow):
         self.elo_pace_shown = p
         self.lb_elo_band.setVisible(False)
         self.elo_chart.setToolTip("")
-        days = [(k, a, b) for k, a, b in (p.curve if p else []) if a is not None]
+        length, estimated = self._season_length(p)
+        # 가로축 기준(3.16.3 P1·P4) — 진행률을 골라도 두 시즌 길이 중 하나를 모르면 일수로 그리고 진행률 칸을 잠근다
+        want_pct = self.elo_axis_index(self._settings().value(self.ELO_AXIS_KEY)) == 0
+        can_pct = p is not None and bool(length) and bool(p.prev_days)
+        by_pct = want_pct and can_pct
+        self.elo_cmp_by_pct = by_pct
+        self.seg_elo_axis.set_option_enabled(0, can_pct, "" if can_pct else elo_axis_note(p, length))
+        self.seg_elo_axis.set_current(0 if by_pct else 1)
+        self.gb_elo.setTitle(f"ELO(랭킹 점수): 이번 시즌과 지난 시즌 ({'시즌 진행률' if by_pct else '시즌 시작부터 며칠째'})")
+        days = elo_cmp_days(p, length, by_pct)
         zb = self.zoom_elo_cmp
-        labels = [f"{k}일" for k, _a, _b in days]
-        fresh = labels != zb._labels or self._ouid != zb._key
+        labels = [c.label for c in days]
+        fresh = labels != zb._labels or self._ouid != zb._key   # 기준을 바꾸면 글자가 달라져 처음 구간으로 다시 연다(R9)
         zb.set_labels(labels, self._ouid)
-        first = next((i for i, (_k, _a, b) in enumerate(days) if b is not None), None)
+        first = next((i for i, c in enumerate(days) if c.prev is not None), None)
         if fresh and first is not None and first < len(days) - 1:
             zb.blockSignals(True)            # 처음엔 두 시즌이 겹치는 날부터 — 그 구간이 견줄 곳이다(두 번 누르면 전체)
             zb.set_span(first, len(days) - 1)
@@ -17072,12 +17153,12 @@ class MainWindow(QMainWindow):
         zb.setVisible(len(days) >= 3)
         lo, hi = zb.span() if len(days) >= 3 else (0, max(len(days) - 1, 0))
         curve = days[lo:hi + 1]
-        self.elo_span_shown = (core.elo_pace_span(days, curve[0][0], curve[-1][0], p.ranks if p else None)
+        self.elo_span_shown = (core.elo_pace_span([(c.k, c.cur, c.prev) for c in days], curve[0].k, curve[-1].k,
+                                                  [(c.k, c.rank, c.prev_rank) for c in days])
                                if len(curve) >= 2 else None)
-        length, estimated = self._season_length(p)
         summary = core.elo_pace_summary(p, self.elo_span_shown, length, estimated)
         self.elo_pace_summary_shown = summary
-        self._fill(self.tbl_elo_cmp, elo_pace_rows(summary), enable_sort=False)
+        self._fill(self.tbl_elo_cmp, elo_pace_rows(summary, by_pct), enable_sort=False)
         self.tbl_elo_cmp.setVisible(bool(self.tbl_elo_cmp.rowCount()))
         view = self.seg_elo_view.current()
         reach = view == self.ELO_VIEWS.index("점수별 도달")
@@ -17086,28 +17167,30 @@ class MainWindow(QMainWindow):
         self.elo_quick_row.setVisible(len(days) >= 3 and not reach)   # 구간 막대가 보일 때만(점 셋부터)
         self.elo_diff_chart.setVisible(False)    # 그래프를 그린 칩만 아래에서 다시 켠다
         if reach:                            # 그래프 대신 표 — 시즌 전체라 구간 막대도 숨긴다
-            ms = core.elo_milestones(p)
+            ms = core.elo_milestones(p, season_days=length if by_pct else None)
             self.elo_milestones_shown = ms
-            self._fill(self.tbl_elo_reach, elo_reach_rows(ms, bool(p and p.prev_by_day)), enable_sort=False)
+            self._fill(self.tbl_elo_reach, elo_reach_rows(ms, bool(p and p.prev_by_day), by_pct), enable_sort=False)
             self.tbl_elo_reach.setVisible(bool(ms))
             zb.setVisible(False)
             self.elo_chart.set_data([])
             self.elo_chart.setVisible(False)
         else:
             self.elo_milestones_shown = None
-            self._draw_elo_compare_chart(view, curve, p)
-        self.lb_elo_cmp.setText(elo_pace_text(p))
+            self._draw_elo_compare_chart(view, curve, p, estimated)
+        note = elo_axis_note(p, length) if want_pct and not by_pct else ""
+        self.lb_elo_cmp.setText("<br>".join(t for t in (note, elo_pace_text(p)) if t))
 
     def _on_elo_quick(self, kind: str) -> None:
-        """빠른 구간 — 겹친 날(두 시즌 기록이 함께 있는 첫날부터) · 최근 ELO_QUICK_DAYS 일 · 전체. 끝은 늘 마지막 날."""
+        """빠른 구간 — 겹친 날(두 시즌 기록이 함께 있는 첫날부터) · 최근 ELO_QUICK_DAYS 일 · 전체. 끝은 늘 마지막 날.
+        겹친 날은 그래프와 같은 짝의 지난 값을 본다(진행률 기준이면 진행률 짝 · 검토 R2)."""
         days = self._elo_cmp_days
         if len(days) < 2:
             return
         last = len(days) - 1
         if kind == "overlap":
-            lo = next((i for i, (_k, _a, b) in enumerate(days) if b is not None), 0)
+            lo = next((i for i, c in enumerate(days) if c.prev is not None), 0)
         elif kind == "recent":
-            lo = next(i for i, (k, _a, _b) in enumerate(days) if k > days[-1][0] - config.ELO_QUICK_DAYS)
+            lo = next(i for i, c in enumerate(days) if c.k > days[-1].k - config.ELO_QUICK_DAYS)
         else:
             lo = 0
         self.zoom_elo_cmp.set_span(min(lo, last - 1), last)   # 신호로 다시 그린다 · 점 둘은 남긴다
@@ -17116,23 +17199,25 @@ class MainWindow(QMainWindow):
         self._settings().setValue(self.ELO_VIEW_KEY, self.ELO_VIEWS[i])
         self._draw_elo_chart()
 
-    def _draw_elo_compare_chart(self, view: int, curve: list, p) -> None:
+    def _on_elo_axis_changed(self, i: int) -> None:
+        self._settings().setValue(self.ELO_AXIS_KEY, ELO_AXES[i])
+        self._draw_elo_chart()
+
+    def _draw_elo_compare_chart(self, view: int, curve: list, p, estimated: bool = False) -> None:
         """견주기 그래프 — [점수] 두 시즌의 그날 실제 점수 · [순위] 두 시즌 순위(1위가 위).
-        curve 는 고른 구간 안 이번 시즌 기록이 있는 날 [(k, 이번, 지난)]. 점이 둘 미만이면 그래프를 숨긴다."""
+        curve 는 고른 구간 안 `CmpDay` 목록(이번 시즌 기록이 있는 날). 점이 둘 미만이면 그래프를 숨긴다."""
         name = self.ELO_VIEWS[view]
         if name == "순위":
-            ranks = dict((k, (r, rb)) for k, r, rb in (p.ranks if p else []))
-            got = [(k, ranks.get(k, (None, None))) for k, _a, _b in curve]
-            got = [(k, r, rb) for k, (r, rb) in got if r is not None]   # 1만 위 밖인 날은 본 선에서 뺀다
-            pts = [(f"{k}일", -r, None) for k, r, _rb in got]
-            prev = [-rb if rb is not None else None for _k, _r, rb in got]
-            axis = charts.RankAxis.fit([r for _k, r, _rb in got] + [rb for _k, _r, rb in got])
-            head = f"{got[-1][1]:,}위" if got else ""
+            curve = [c for c in curve if c.rank is not None]   # 1만 위 밖인 날은 본 선에서 뺀다
+            pts = [(c.label, -c.rank, None) for c in curve]
+            prev = [-c.prev_rank if c.prev_rank is not None else None for c in curve]
+            axis = charts.RankAxis.fit([c.rank for c in curve] + [c.prev_rank for c in curve])
+            head = f"{curve[-1].rank:,}위" if curve else ""
         else:
-            pts = [(f"{k}일", a, None) for k, a, _b in curve]
-            prev = [b for _k, _a, b in curve]
+            pts = [(c.label, c.cur, None) for c in curve]
+            prev = [c.prev for c in curve]
             axis = charts.Axis.fit_grid([v for _x, v, _g in pts] + [v for v in prev if v is not None])
-            head = f"{curve[-1][1]:,.2f}" if curve else ""
+            head = f"{curve[-1].cur:,.2f}" if curve else ""
         if len(pts) < 2:
             self.elo_chart.set_data([])
             self.elo_chart.setVisible(False)
@@ -17141,15 +17226,13 @@ class MainWindow(QMainWindow):
         has_prev = any(b is not None for b in prev)
         legend = [("이번 시즌", T.CHART_LINE, False)] + ([("지난 시즌", T.CHART_PREV, True)] if has_prev else [])
         # 그날 한 줄(툴팁)과 차이 막대 — 칩이 그린 값끼리의 차이(순위는 −순위라 앞서면 양수)
-        rk = dict((k, (r, rb)) for k, r, rb in (p.ranks if p else []))
         diffs = [v - m if m is not None else None for (_x, v, _g), m in zip(pts, prev)]
         tips = []
-        for (x, v, _g), m, d in zip(pts, prev, diffs):
-            k = int(x[:-1])
-            r, rb = rk.get(k, (None, None))
-            cur_day = (p.span.start + timedelta(days=k - 1)).date() if p else None   # 날 k 는 시즌 시작 시각부터 24시간씩
-            prev_day = (p.prev_span.start + timedelta(days=k - 1)).date() if p and p.prev_span else None
-            tips.append(elo_cmp_tip(name, k, v, m, d, r, rb, cur_day, prev_day))
+        for c, (_x, v, _g), m, d in zip(curve, pts, prev, diffs):   # 날은 글자에서 다시 읽지 않는다("59%" → 59 · 검토 R4)
+            cur_day = (p.span.start + timedelta(days=c.k - 1)).date() if p else None   # 날 k 는 시즌 시작 시각부터 24시간씩
+            prev_day = (p.prev_span.start + timedelta(days=c.k_prev - 1)).date() if p and p.prev_span else None
+            tips.append(elo_cmp_tip(name, c.k, v, m, d, c.rank, c.prev_rank, cur_day, prev_day,
+                                    c.k_prev, c.label if c.pct is not None else None, estimated))
         self.elo_chart.set_data(pts, axis=axis, avg=False, ma=prev if has_prev else None, ma_name="지난 시즌",
                                 legend=legend, headline=head, ma_color=T.CHART_PREV, ma_dashed=True,
                                 tips=tips, hover_line=True)
