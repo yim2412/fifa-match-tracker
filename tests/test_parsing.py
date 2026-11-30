@@ -1687,7 +1687,7 @@ def test_api_retries_only_transient_errors():
                 raise AssertionError("실패인데 통과했다")
             except nexon_api.NexonAPIError as e:
                 assert e.status == status and api._session.calls == len(items), (status, api._session.calls)
-        err = requests.ConnectionError("끊김")
+        err = requests.ConnectionError("끊김 url=/id?nickname=%EA%B5%AC")
         api = _api_with(err, _Res(200, {"ok": 2}))
         assert api._get("/x") == {"ok": 2}                      # 네트워크 오류도 다시 해 본다
         api = _api_with(err, err, err)
@@ -1695,7 +1695,9 @@ def test_api_retries_only_transient_errors():
             api._get("/x")
             raise AssertionError("세 번 끊겼는데 통과했다")
         except nexon_api.NexonAPIError as e:
-            assert "네트워크 오류" in e.message and api._session.calls == 3
+            assert e.code == nexon_api.NETWORK_CODE and api._session.calls == 3
+            assert e.message == nexon_api.ERROR_MESSAGES[nexon_api.NETWORK_CODE], e.message
+            assert "nickname" not in e.message and "끊김" not in e.message, "requests 원문을 화면 글로 넘겼다"
         api = _api_with(_Res(200, {"ouid": ""}))
         try:
             api.get_ouid("없음")

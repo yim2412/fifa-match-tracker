@@ -71,6 +71,8 @@ ERROR_MESSAGES = {
     "OPENAPI00009": "넥슨에 없는 자료입니다.",
     "OPENAPI00010": "게임 점검 중입니다. 점검이 끝난 뒤 다시 시도해 주세요.",
     "OPENAPI00011": "넥슨 오픈API 점검 중입니다. 점검이 끝난 뒤 다시 시도해 주세요.",
+    # 응답을 못 받았다(넥슨 코드 아님) — requests 원문은 요청 주소(닉네임)까지 실어 화면에 쓰지 않는다(11-30 exe 에서 보였다)
+    "NETWORK": "넥슨 서버에 연결하지 못했습니다. 인터넷 연결을 확인하고 잠시 뒤 다시 시도해 주세요.",
     # 중앙 서버의 사정(아래 SERVER_*) — 넥슨 코드와 섞지 않는다: 서버 키 거절을 00005 로 넘기면 전원에게 "키가 틀렸다" 창이 뜬다
     "SERVER_BUSY": "중앙 서버가 지금 바쁩니다. 잠시 뒤 다시 시도해 주세요.",
     "SERVER_UNAVAILABLE": "중앙 서버를 지금 쓸 수 없습니다. 잠시 뒤 다시 시도해 주세요.",
@@ -271,7 +273,7 @@ class FCOnlineAPI:
                 res = self._session.get(url, params=params, timeout=self._timeout)
             except requests.RequestException as e:
                 if attempt == last:
-                    raise NexonAPIError(f"네트워크 오류: {e}", code=NETWORK_CODE) from e
+                    raise NexonAPIError(ERROR_MESSAGES[NETWORK_CODE], code=NETWORK_CODE) from e
                 time.sleep(1.0 * (attempt + 1))
                 continue
 
