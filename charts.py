@@ -1070,14 +1070,14 @@ class SignedBarChart(_Chart):
         self._labels: list[str] = []
         self._values: list[float] = []
         self._tips: list[str] = []
-        self._fmt = "{:+.1f}%"
+        self._fmt, self._title = "{:+.1f}%", ""
         self._empty_text = empty_text
         self.bar_rects: list[tuple[QRectF, str]] = []
 
     def set_data(self, labels: list[str], values: list[float | None], tips: list[str] | None = None,
-                 fmt: str = "{:+.1f}%") -> None:
+                 fmt: str = "{:+.1f}%", title: str = "") -> None:
         """values 의 None 은 막대 없는 빈칸(3.16.1 견주기 — 한 시즌만 기록이 있는 날). fmt 는 위 끝 글자와 기본 툴팁."""
-        self._labels, self._values, self._fmt = list(labels), list(values), fmt
+        self._labels, self._values, self._fmt, self._title = list(labels), list(values), fmt, title
         self._tips = list(tips) if tips is not None else [
             f"{lb} · {fmt.format(v)}" if v is not None else lb for lb, v in zip(labels, values)]
         self.update()
@@ -1120,7 +1120,8 @@ class SignedBarChart(_Chart):
         for i in range(0, n, step):
             p.drawText(QRectF(ml + slot * i - slot * (step - 1) / 2, bottom + 4, slot * step, fm.height()),
                        Qt.AlignmentFlag.AlignCenter, self._labels[i])
-        self.top_text = self._fmt.format(vmax)   # 테스트가 읽는다
+        top = self._fmt.format(vmax)
+        self.top_text = f"{self._title} · 최대 {top}" if self._title else top   # 테스트가 읽는다 · 제목이 없으면 예전 글자 그대로(C6)
         p.drawText(QRectF(ml, 0, w - ml - mr, mt), Qt.AlignmentFlag.AlignLeft, self.top_text)
 
 

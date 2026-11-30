@@ -9800,7 +9800,7 @@ def test_elo_compare_with_last_season_by_elapsed_day():
         dc = _win.elo_diff_chart
         assert dc.isVisibleTo(_win) and dc._values == [500.0, None, 500.0], dc._values
         dc.grab()
-        assert [c for _r, c in dc.bar_rects] == [T.GOOD_FILL, T.GOOD_FILL] and dc.top_text == "+500점", (dc.bar_rects, dc.top_text)
+        assert [c for _r, c in dc.bar_rects] == [T.GOOD_FILL, T.GOOD_FILL] and dc.top_text == "이번 − 지난 · 최대 +500점", (dc.bar_rects, dc.top_text)
         assert ch._tips[0] == "2일째 · 이번 시즌 2,500.00점 · 지난 시즌 2,000.00점 · 차이 +500.00점 · 순위 5,000위 / 9,000위", ch._tips[0]
         assert ch._tips[1] == "3일째 · 이번 시즌 2,550.00점 · 지난 시즌 기록 없음 · 순위 4,500위 / —", ch._tips[1]
         assert dc._tips == ch._tips, "막대와 그래프의 그날 한 줄이 다르다"
@@ -17114,7 +17114,7 @@ def test_68_price_week_tab_ready_empty_and_colors():
         up_rect, down_rect = (r for r, _c in _win.chart_price_week.bar_rects)
         assert up_rect.bottom() <= down_rect.top() + 0.5, "오름은 0 위 · 내림은 0 아래"
         # 3.16.1 이 막대에 글자 꼴 인자를 더했다 — 시세 화면은 예전 그대로 % (기본값이 바뀌면 여기서 빨개진다)
-        assert _win.chart_price_week.top_text.endswith("%") and all("%" in s for s in _win.chart_price_week._tips), \
+        assert re.fullmatch(r"\+[0-9.]+%", _win.chart_price_week.top_text) and all("%" in s for s in _win.chart_price_week._tips), \
             (_win.chart_price_week.top_text, _win.chart_price_week._tips)
         t = _win.tbl_price_week
         cols = _win.PRICE_WEEK_COLUMNS

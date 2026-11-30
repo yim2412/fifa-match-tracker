@@ -17154,7 +17154,7 @@ class MainWindow(QMainWindow):
                                 legend=legend, headline=head, ma_color=T.CHART_PREV, ma_dashed=True, baseline=baseline,
                                 tips=tips, hover_line=True)
         self.elo_chart.setVisible(True)
-        self.elo_diff_chart.set_data([x for x, _v, _g in pts], diffs, tips, ELO_DIFF_FMT[name])
+        self.elo_diff_chart.set_data([x for x, _v, _g in pts], diffs, tips, ELO_DIFF_FMT[name], "이번 − 지난")
         self.elo_diff_chart.setVisible(has_prev)
 
     def _season_length(self, p) -> tuple[int | None, bool]:
