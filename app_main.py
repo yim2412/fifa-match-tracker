@@ -2351,17 +2351,29 @@ def elo_cmp_days(p, length: int | None, by_pct: bool) -> list[CmpDay]:
     100% 를 넘은 날(공지보다 늦게 이어진 시즌)은 글자가 모두 "100%" 로 겹치지 않게 넘은 날 수를 붙인다(검토 R8)."""
     if p is None:
         return []
+    today = p.curve[-1][0] if p.curve else 0   # 오늘 = 경과일 · 그 뒤 날은 지난 시즌 값만(3.16.4)
     if by_pct:
         out = []
-        for x in core.elo_progress_pairs(p, length):
-            if x.cur is None:
+        for x in core.elo_progress_pairs(p, length, through=length):   # 100% 까지 — 사용자 "지난시즌은 100퍼까지"
+            if x.cur is None and x.k <= today:
                 continue
             pct = core.share_pct(x.k, length)
             label = f"{pct}%" if x.k <= length else f"100%+{x.k - length}일"
             out.append(CmpDay(x.k, x.cur, x.prev, x.k_prev, x.cur_rank, x.prev_rank, pct, label))
-        return out
-    rk = {k: (r, rb) for k, r, rb in p.ranks}
-    return [CmpDay(k, a, b, k, *rk.get(k, (None, None)), None, f"{k}일") for k, a, b in p.curve if a is not None]
+    else:
+        rk = {k: (r, rb) for k, r, rb in p.ranks}
+        out = [CmpDay(k, a, b, k, *rk.get(k, (None, None)), None, f"{k}일") for k, a, b in p.curve if a is not None]
+        for k in range(today + 1, (p.prev_days or 0) + 1):              # 일수는 지난 시즌 마지막 날까지
+            b, rb = p.prev_by_day.get(k, (None, None))
+            out.append(CmpDay(k, None, b, k, None, rb, None, f"{k}일"))
+    while out and out[-1].cur is None and out[-1].prev is None:      # 지난 기록도 없는 끝은 그릴 것이 없다
+        out.pop()
+    return out
+
+
+def cmp_last_cur(days: list) -> int:
+    """이번 시즌 값이 있는 마지막 칸(오늘) — 3.16.4 부터 뒤에 지난 시즌만 있는 칸이 붙는다. 없으면 마지막 칸."""
+    return next((i for i in range(len(days) - 1, -1, -1) if days[i].cur is not None), len(days) - 1)
 
 
 def elo_axis_note(p, length: int | None) -> str:
@@ -2383,7 +2395,10 @@ def elo_cmp_tip(view: str, k: int, v: float, m: float | None, d: float | None, r
     pct 를 주면(3.16.3 진행률 기준) 머리가 진행률이고 두 시즌의 날째를 따로 적는다 — 짝지은 날이 서로 다르다."""
     def when(day):
         return f"{day.month}/{day.day} " if day is not None else ""
-    if view == "순위":
+    if v is None:                            # 오늘 뒤 칸(3.16.4) — 지난 시즌 값만 있다
+        cur, gap = "아직", ""
+        prev = (f"{-m:,.0f}위" if view == "순위" else f"{m:,.2f}점") if m is not None else "기록 없음"
+    elif view == "순위":
         cur, prev = f"{-v:,.0f}위", (f"{-m:,.0f}위" if m is not None else "기록 없음")
         gap = _rank_gap(int(-v), int(-m)) if m is not None else ""
     else:
@@ -2396,7 +2411,9 @@ def elo_cmp_tip(view: str, k: int, v: float, m: float | None, d: float | None, r
     else:
         out = f"{k}일째 · 이번 시즌 {when(cur_day)}{cur} · 지난 시즌 {when(prev_day)}{prev}"
     out += f" · {gap}" if gap else ""
-    if view != "순위" and (r is not None or rb is not None):
+    if view != "순위" and v is None:
+        out += f" · 지난 시즌 순위 {rb:,}위" if rb is not None else ""
+    elif view != "순위" and (r is not None or rb is not None):
         prev_rank = f"{rb:,}위" if rb is not None else ("1만 위 밖" if m is not None else "—")   # 기록은 있는데 순위가 없으면 밖
         out += f" · 순위 {f'{r:,}위' if r is not None else '1만 위 밖'} / {prev_rank}"
     return out
@@ -17142,20 +17159,16 @@ class MainWindow(QMainWindow):
         self.gb_elo.setTitle(f"ELO(랭킹 점수): 이번 시즌과 지난 시즌 ({'시즌 진행률' if by_pct else '시즌 시작부터 며칠째'})")
         days = elo_cmp_days(p, length, by_pct)
         zb = self.zoom_elo_cmp
-        labels = [c.label for c in days]
-        fresh = labels != zb._labels or self._ouid != zb._key   # 기준을 바꾸면 글자가 달라져 처음 구간으로 다시 연다(R9)
-        zb.set_labels(labels, self._ouid)
-        first = next((i for i, c in enumerate(days) if c.prev is not None), None)
-        if fresh and first is not None and first < len(days) - 1:
-            zb.blockSignals(True)            # 처음엔 두 시즌이 겹치는 날부터 — 그 구간이 견줄 곳이다(두 번 누르면 전체)
-            zb.set_span(first, len(days) - 1)
-            zb.blockSignals(False)
+        # 처음엔 전체(3.16.4 사용자 "구간은 정할수 있되 전체 그래프를 보여주는걸로") — 3.16.3 은 겹친 날부터 확대해 열었다
+        zb.set_labels([c.label for c in days], self._ouid)
         zb.setVisible(len(days) >= 3)
         lo, hi = zb.span() if len(days) >= 3 else (0, max(len(days) - 1, 0))
         curve = days[lo:hi + 1]
-        self.elo_span_shown = (core.elo_pace_span([(c.k, c.cur, c.prev) for c in days], curve[0].k, curve[-1].k,
+        # 고른 구간 줄은 오늘까지 — 뒤 칸(지난 시즌만)을 골라도 이번 시즌은 오늘 값으로 센다
+        hi_k = min(curve[-1].k, days[cmp_last_cur(days)].k) if curve else 0
+        self.elo_span_shown = (core.elo_pace_span([(c.k, c.cur, c.prev) for c in days], curve[0].k, hi_k,
                                                   [(c.k, c.rank, c.prev_rank) for c in days])
-                               if len(curve) >= 2 else None)
+                               if sum(1 for c in curve if c.k <= hi_k) >= 2 else None)
         summary = core.elo_pace_summary(p, self.elo_span_shown, length, estimated)
         self.elo_pace_summary_shown = summary
         self._fill(self.tbl_elo_cmp, elo_pace_rows(summary, by_pct), enable_sort=False)
@@ -17186,13 +17199,13 @@ class MainWindow(QMainWindow):
         days = self._elo_cmp_days
         if len(days) < 2:
             return
-        last = len(days) - 1
+        last = cmp_last_cur(days)            # 겹친 날·최근은 오늘까지 · 전체는 지난 시즌 끝까지(3.16.4)
         if kind == "overlap":
             lo = next((i for i, c in enumerate(days) if c.prev is not None), 0)
         elif kind == "recent":
-            lo = next(i for i, c in enumerate(days) if c.k > days[-1].k - config.ELO_QUICK_DAYS)
+            lo = next(i for i, c in enumerate(days) if c.k > days[last].k - config.ELO_QUICK_DAYS)
         else:
-            lo = 0
+            lo, last = 0, len(days) - 1
         self.zoom_elo_cmp.set_span(min(lo, last - 1), last)   # 신호로 다시 그린다 · 점 둘은 남긴다
 
     def _on_elo_view_changed(self, i: int) -> None:
@@ -17207,37 +17220,43 @@ class MainWindow(QMainWindow):
         """견주기 그래프 — [점수] 두 시즌의 그날 실제 점수 · [순위] 두 시즌 순위(1위가 위).
         curve 는 고른 구간 안 `CmpDay` 목록(이번 시즌 기록이 있는 날). 점이 둘 미만이면 그래프를 숨긴다."""
         name = self.ELO_VIEWS[view]
+        tail = [c for c in curve if c.cur is None]           # 오늘 뒤 — 지난 시즌 선만(3.16.4 · 늘 이번 칸 뒤에 온다)
         if name == "순위":
-            curve = [c for c in curve if c.rank is not None]   # 1만 위 밖인 날은 본 선에서 뺀다
-            pts = [(c.label, -c.rank, None) for c in curve]
-            prev = [-c.prev_rank if c.prev_rank is not None else None for c in curve]
-            axis = charts.RankAxis.fit([c.rank for c in curve] + [c.prev_rank for c in curve])
-            head = f"{curve[-1].rank:,}위" if curve else ""
+            main = [c for c in curve if c.cur is not None and c.rank is not None]   # 1만 위 밖인 날은 본 선에서 뺀다
+            pts = [(c.label, -c.rank, None) for c in main]
+            prev = [-c.prev_rank if c.prev_rank is not None else None for c in main + tail]
+            axis = charts.RankAxis.fit([c.rank for c in main] + [c.prev_rank for c in main + tail])
+            head = f"{main[-1].rank:,}위" if main else ""
         else:
-            pts = [(c.label, c.cur, None) for c in curve]
-            prev = [c.prev for c in curve]
+            main = [c for c in curve if c.cur is not None]
+            pts = [(c.label, c.cur, None) for c in main]
+            prev = [c.prev for c in main + tail]
             axis = charts.Axis.fit_grid([v for _x, v, _g in pts] + [v for v in prev if v is not None])
-            head = f"{curve[-1].cur:,.2f}" if curve else ""
+            head = f"{main[-1].cur:,.2f}" if main else ""
+        curve = main + tail
         if len(pts) < 2:
             self.elo_chart.set_data([])
             self.elo_chart.setVisible(False)
             self.elo_diff_chart.setVisible(False)
             return
         has_prev = any(b is not None for b in prev)
+        if not has_prev and tail:                # 견줄 지난 값이 없으면 뒤 칸도 그릴 것이 없다
+            curve, prev, tail = main, prev[:len(main)], []
         legend = [("이번 시즌", T.CHART_LINE, False)] + ([("지난 시즌", T.CHART_PREV, True)] if has_prev else [])
         # 그날 한 줄(툴팁)과 차이 막대 — 칩이 그린 값끼리의 차이(순위는 −순위라 앞서면 양수)
-        diffs = [v - m if m is not None else None for (_x, v, _g), m in zip(pts, prev)]
+        vals = [v for _x, v, _g in pts] + [None] * len(tail)
+        diffs = [v - m if m is not None and v is not None else None for v, m in zip(vals, prev)]
         tips = []
-        for c, (_x, v, _g), m, d in zip(curve, pts, prev, diffs):   # 날은 글자에서 다시 읽지 않는다("59%" → 59 · 검토 R4)
+        for c, v, m, d in zip(curve, vals, prev, diffs):   # 날은 글자에서 다시 읽지 않는다("59%" → 59 · 검토 R4)
             cur_day = (p.span.start + timedelta(days=c.k - 1)).date() if p else None   # 날 k 는 시즌 시작 시각부터 24시간씩
             prev_day = (p.prev_span.start + timedelta(days=c.k_prev - 1)).date() if p and p.prev_span else None
             tips.append(elo_cmp_tip(name, c.k, v, m, d, c.rank, c.prev_rank, cur_day, prev_day,
                                     c.k_prev, c.label if c.pct is not None else None, estimated))
         self.elo_chart.set_data(pts, axis=axis, avg=False, ma=prev if has_prev else None, ma_name="지난 시즌",
                                 legend=legend, headline=head, ma_color=T.CHART_PREV, ma_dashed=True,
-                                tips=tips, hover_line=True)
+                                tips=tips, hover_line=True, x_tail=[c.label for c in tail])
         self.elo_chart.setVisible(True)
-        self.elo_diff_chart.set_data([x for x, _v, _g in pts], diffs, tips, ELO_DIFF_FMT[name], "이번 − 지난")
+        self.elo_diff_chart.set_data([c.label for c in curve], diffs, tips, ELO_DIFF_FMT[name], "이번 − 지난")
         self.elo_diff_chart.setVisible(has_prev)
 
     def _season_length(self, p) -> tuple[int | None, bool]:

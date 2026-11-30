@@ -725,6 +725,10 @@ def test_elo_progress_pairs_by_hand_3163():
     assert ss.elo_progress_pairs(p, None) == [] and ss.elo_progress_pairs(p, 0) == []
     assert ss.elo_progress_pairs(ss.elo_pace(rows, sp[:1], NOW), 8) == [], "지난 시즌 길이를 모르는데 짝을 지었다"
     assert ss.elo_progress_pairs(None, 8) == []
+    # 3.16.4 — through 를 주면 오늘(4일째) 뒤 8일째(100%)까지 이어 간다. 이번 값은 없고 지난 짝만: 5/8×49 = 30.6→31 · … · 8/8 → 49
+    far = [(x.k, x.k_prev, x.cur) for x in ss.elo_progress_pairs(p, 8, through=8)]
+    assert far[:4] == [(x[0], x[2], x[3]) for x in got] and far[4:] == [(5, 31, None), (6, 37, None), (7, 43, None), (8, 49, None)], far
+    assert len(ss.elo_progress_pairs(p, 8, through=3)) == 4, "through 가 경과일보다 앞이면 지난 날을 잘랐다"
 
 
 def test_elo_milestones_progress_pct_3163():

@@ -289,6 +289,8 @@ class AreaTrendChart(_Chart):
       legend     [(이름, 색, 점선?)] — 왼쪽 위 범례
       headline   오른쪽 위 큰 글자(지금 값)
       ma_color · ma_dashed  ma 선 색·점선(3.16.1 점수 견주기). 색을 주면 굵기도 추이 선과 같고 본 선 위에 그린다 · 안 주면 예전 회색 가는 선(본 선 아래)
+      x_tail     본 선 뒤에 더 붙는 가로축 칸 글자(3.16.4 견주기 — 지난 시즌 선만 100% 까지). 주면 ma·tips 길이는 점 + 칸 ·
+                 본 선·최고·최저·마지막 점은 점까지만 · x_dates 와 같이 못 쓴다
     """
 
     BASE_MIN_H = 170
@@ -322,6 +324,7 @@ class AreaTrendChart(_Chart):
         self._hover_line = False
         self._hover_i: int | None = None
         self._hover_xs: list[float] = []
+        self._tail: list[str] = []
 
     def set_data(self, points: list[tuple[str, float, int | None]], *, axis: Axis = PCT_AXIS,
                  avg: bool = True, baseline: float | None = None, ma: list[float | None] | None = None,
@@ -330,10 +333,14 @@ class AreaTrendChart(_Chart):
                  avg_weights: list[int] | None = None, ranks: list[int | None] | None = None,
                  band: list[tuple[float, float] | None] | None = None, color: str | None = None,
                  legend=(), headline: str | None = None, ma_color: str | None = None, ma_dashed: bool = False,
-                 tips: list[str] | None = None, hover_line: bool = False) -> None:
+                 tips: list[str] | None = None, hover_line: bool = False, x_tail: list[str] | None = None) -> None:
         self._points = list(points)
-        if tips is not None and len(tips) != len(self._points):
-            raise ValueError(f"tips 길이 {len(tips)} != 점 {len(self._points)}")
+        self._tail = list(x_tail or [])
+        if self._tail and x_dates is not None:
+            raise ValueError("x_tail 은 x_dates 와 같이 못 쓴다")
+        n_all = len(self._points) + len(self._tail)
+        if tips is not None and len(tips) != n_all:
+            raise ValueError(f"tips 길이 {len(tips)} != 점 {n_all}")
         self._tips = list(tips) if tips is not None else None
         self._hover_line, self._hover_i = hover_line, None
         self._ma_color, self._ma_dashed = ma_color, ma_dashed
@@ -350,8 +357,8 @@ class AreaTrendChart(_Chart):
         if weak is not None and len(weak) != len(self._points):
             raise ValueError(f"weak 길이 {len(weak)} != 점 {len(self._points)}")
         self._weak = list(weak) if weak is not None else None
-        if ma is not None and len(ma) != len(self._points):
-            raise ValueError(f"ma 길이 {len(ma)} != 점 {len(self._points)}")
+        if ma is not None and len(ma) != n_all:
+            raise ValueError(f"ma 길이 {len(ma)} != 점 {n_all}")
         if x_dates is not None and len(x_dates) != len(self._points):
             raise ValueError(f"x_dates 길이 {len(x_dates)} != 점 {len(self._points)}")
         self._axis, self._avg, self._baseline = axis, avg, baseline
@@ -534,7 +541,9 @@ class AreaTrendChart(_Chart):
         # x 라벨 — 처음·끝 + 사이 몇 개(겹치지 않게)
         p.setFont(small)
         p.setPen(QColor(T.TEXT_DIM))
-        lab_w = max(fm.horizontalAdvance(lb) for lb, _, _ in self._points) + 12
+        labels = [lb for lb, _, _ in self._points] + self._tail
+        n = len(labels)                     # 꼬리가 있으면 칸 전체(본 선은 위에서 점까지만 그렸다)
+        lab_w = max(fm.horizontalAdvance(lb) for lb in labels) + 12
         if self._x_dates is None:
             step = max(1, math.ceil(n / max(1, plot_w // lab_w)))
             shown = list(range(0, n, step))
@@ -545,12 +554,12 @@ class AreaTrendChart(_Chart):
                     shown.append(i)
                     last = x
         if n - 1 not in shown:
-            if shown and pts[n - 1].x() - pts[shown[-1]].x() < lab_w:
+            if shown and xs[n - 1] - xs[shown[-1]] < lab_w:
                 shown.pop()
             shown.append(n - 1)
         for i in shown:
-            p.drawText(QRectF(pts[i].x() - lab_w / 2, foot + fm.height() // 2 + 2, lab_w, fm.height()),
-                       Qt.AlignmentFlag.AlignCenter, self._points[i][0])
+            p.drawText(QRectF(xs[i] - lab_w / 2, foot + fm.height() // 2 + 2, lab_w, fm.height()),
+                       Qt.AlignmentFlag.AlignCenter, labels[i])
 
         # 마우스 올림 — 가장 가까운 점까지의 세로 띠
         if self._x_dates is None:
@@ -574,6 +583,17 @@ class AreaTrendChart(_Chart):
             if self._tips is not None:       # 부르는 쪽이 그날 한 줄을 통째로 준다(3.16.1 견주기 — 차이·두 시즌 순위)
                 tip = self._tips[i]
             self._hits.append((QRectF(bx, top, bw, foot - top), tip))
+        for i in range(len(self._points), n):   # 꼬리 칸 — 본 값이 없다
+            bx, bw = bands[i]
+            if self._tips is not None:
+                tip = self._tips[i]
+            elif self._ma is not None and self._ma[i] is not None:
+                tip = f"{labels[i]} · {self._ma_name} {ax.text(self._ma[i])}"
+            else:
+                tip = labels[i]
+            self._hits.append((QRectF(bx, top, bw, foot - top), tip))
+        if self._tail:                       # 안 쓰면 marks 도 얼린 사본과 같게
+            self.marks["tail"] = len(self._tail)
         self._hover_xs = xs
         if self._hover_i is not None and self._hover_i < n:   # _hover_i 는 hover_line 일 때만 생긴다(mouseMoveEvent)
             hx = xs[self._hover_i]          # 마우스를 올린 날 세로선 — 두 시즌 값을 같은 날로 읽게
@@ -605,7 +625,7 @@ class AreaTrendChart(_Chart):
             d0 = self._x_dates[0]
             span = (self._x_dates[-1] - d0).days
             return [left + (width * (d - d0).days / span if span else width / 2) for d in self._x_dates]
-        n = len(self._points)
+        n = len(self._points) + len(self._tail)
         return [left + (width * i / (n - 1) if n > 1 else width / 2) for i in range(n)]
 
     @staticmethod

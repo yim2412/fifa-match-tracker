@@ -594,14 +594,18 @@ class ProgressPair:
     prev_rank: int | None = None
 
 
-def elo_progress_pairs(p: EloPace | None, season_days: int | None) -> list[ProgressPair]:
+def elo_progress_pairs(p: EloPace | None, season_days: int | None, through: int | None = None) -> list[ProgressPair]:
     """`EloPace.curve` 의 날마다(1..경과일) 진행률 짝. 이번·지난 시즌 길이 중 하나라도 모르면 [] — 화면은 일수 기준으로 돌아간다(P4).
-    지난 값은 시즌 전체 `prev_by_day` 에서 — 지난 시즌이 짧으면 이번 경과일보다 뒤 날과도 짝지어진다."""
+    지난 값은 시즌 전체 `prev_by_day` 에서 — 지난 시즌이 짧으면 이번 경과일보다 뒤 날과도 짝지어진다.
+    through 를 주면 경과일 뒤 그 날까지 이어 간다(3.16.4 — 이번 값은 None, 지난 시즌 선만 100% 까지 그리려고)."""
     if p is None or not season_days or season_days <= 0 or not p.prev_days:
         return []
     rk = {k: r for k, r, _rb in p.ranks}
+    days = [(k, a) for k, a, _b in p.curve]
+    last = days[-1][0] if days else 0
+    days += [(k, None) for k in range(last + 1, (through or 0) + 1)]
     out = []
-    for k, a, _b in p.curve:
+    for k, a in days:
         share, kp = progress_day(k, season_days, p.prev_days)
         b, rb = p.prev_by_day.get(kp, (None, None))
         out.append(ProgressPair(k, share, kp, a, rk.get(k), b, rb))

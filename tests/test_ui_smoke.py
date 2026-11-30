@@ -9682,7 +9682,9 @@ def test_elo_compare_with_last_season_by_elapsed_day():
         assert _win.elo_pace_shown is not None and _win.elo_pace_shown.state == "ok"
         zc = _win.zoom_elo_cmp
         assert zc.isVisibleTo(_win) and zc._labels == ["1일", "2일", "3일", "5일"], zc._labels
-        assert zc.span() == (1, 3), "처음 구간이 두 시즌이 겹치는 날(2일째)부터가 아니다"
+        assert zc.span() == (0, 3), "처음 구간이 전체가 아니다(3.16.4 사용자 — 3.16.3 은 겹친 날부터 확대)"
+        zc.set_span(1, 3)
+        _app.processEvents()
         assert [(x[0], x[1]) for x in ch._points] == [("2일", 2500.0), ("3일", 2550.0), ("5일", 2600.0)], ch._points
         assert ch._ma == [2000.0, None, 2100.0] and ch._ma_name == "지난 시즌", "지난 시즌 같은 날 점수가 아니다"
         assert ch._refs == () and ch._x_dates is None and ch._ranks is None and ch._band is None, "날짜가 다른 컷·순위를 겹쳤다"
@@ -9913,7 +9915,9 @@ def test_elo_compare_by_progress_3163():
         assert [b.text() for b in ax.buttons] == ["진행률", "일수"]
         assert "시즌 진행률" in _win.gb_elo.title(), _win.gb_elo.title()
         assert zc._labels == ["5%", "10%", "15%", "25%"], zc._labels
-        assert zc.span() == (2, 3), "처음 구간이 진행률 짝이 겹치는 날(3일째)부터가 아니다(같은 일수 짝을 봤다)"
+        assert zc.span() == (0, 3), "처음 구간이 전체가 아니다(3.16.4)"
+        _win.elo_quick_buttons["overlap"].click()
+        assert zc.span() == (2, 3), "[겹친 날] 이 진행률 짝이 겹치는 날(3일째)부터가 아니다(같은 일수 짝을 봤다)"
         assert [(x[0], x[1]) for x in ch._points] == [("15%", 2550.0), ("25%", 2600.0)] and ch._ma == [2200.0, 2300.0], \
             (ch._points, ch._ma)
         # P5 — 머리가 진행률 · 두 시즌의 날째와 실제 날짜가 서로 다르다(글자 "15%" 에서 날을 다시 읽으면 15일째 9/24 가 된다)
@@ -9969,6 +9973,92 @@ def test_elo_compare_by_progress_3163():
             st.remove(k) if v is None else st.setValue(k, v)
         st.remove(_win.ELO_AXIS_KEY)
         _win.zoom_elo_cmp.set_labels([], None)   # 같은 글자·같은 계정이면 다음 테스트가 고른 구간을 이어받는다
+        _win.seg_elo_cmp.set_current(0)
+        _win.seg_elo_view.set_current(0)
+        _win._settings().remove(_win.ELO_VIEW_KEY)
+        _win._render_elo()
+
+
+def test_elo_compare_shows_last_season_to_the_end_3164():
+    """3.16.4 사용자 "전체 그래프를 보여주고 지난시즌은 100퍼까지 · 이번시즌에서 그래프가 끊기게".
+    지난 시즌 20일(오늘 −30일 ~ −10일) · 이번 시즌 공지 20일(오늘 −10일 ~ +10일) → 진행률 짝 k ↔ k. 지난 기록 2·5·15·19일째."""
+    from datetime import date as _d, timedelta as _td
+    keep = (_win._rank_seasons, dict(_win._elo), config.WEB_DATA, config.RANK_COLLECT)
+    st = _win._settings()
+    keep_notice = (st.value("season/end"), st.value("season/start"))
+    E = _d.today() - _td(days=10)
+    P = E - _td(days=20)
+    try:
+        config.WEB_DATA, config.RANK_COLLECT = True, True
+        _win._rank_seasons = [sn.Season(90, "시즌 3", P, E)]
+        st.setValue("season/start", E.isoformat())
+        st.setValue("season/end", (E + _td(days=20)).isoformat())
+        st.remove(_win.ELO_AXIS_KEY)
+
+        def at(d0, k, v, r):
+            return ((d0 + _td(days=k - 1)).isoformat() + "T10:00:00", v, r, "snapshot")
+        rows = _elo_rows([at(P, 2, 2000.0, 9000), at(P, 5, 2100.0, 8000), at(P, 15, 2300.0, 6000), at(P, 19, 2350.0, 5500),
+                          at(E, 1, 2400.0, 7000), at(E, 3, 2450.0, 6500), at(E, 5, 2500.0, 6000)])
+        _win._on_elo_ready(_OUID, _elo_data(rows, {}))
+        _win._go_page("승률 그래프", "점수·예측")
+        _win.seg_elo_cmp.buttons[1].click()
+        _app.processEvents()
+        ch, zc, qb = _win.elo_chart, _win.zoom_elo_cmp, _win.elo_quick_buttons
+        today = _win.elo_pace_shown.curve[-1][0]            # 10 또는 11(지금이 8시 전이면 하루 덜)
+        assert _win.elo_cmp_by_pct and today in (10, 11), today
+        future = list(range(today + 1, 20))                 # 20일째는 지난 기록이 없어 끝에서 뺀다
+        assert zc._labels == ["5%", "15%", "25%"] + [f"{k * 5}%" for k in future], zc._labels
+        assert zc.span() == (0, len(zc._labels) - 1), "처음 구간이 전체가 아니다"
+        # 본 선은 오늘에서 끊기고 지난 시즌 선만 95% 까지
+        assert [(x[0], x[1]) for x in ch._points] == [("5%", 2400.0), ("15%", 2450.0), ("25%", 2500.0)], ch._points
+        assert ch._tail == [f"{k * 5}%" for k in future], ch._tail
+        assert ch._ma == [None, None, 2100.0] + [{15: 2300.0, 19: 2350.0}.get(k) for k in future], ch._ma
+        assert ch._headline == "2,500.00", "큰 숫자가 오늘 점수가 아니다"
+        ch.grab()
+        assert ch.marks["tail"] == len(future) and len(ch._hover_xs) == 3 + len(future), ch.marks
+        assert ch.marks["ma_points"] == 3 and ch.marks.get("max", (0,))[0] < 3, ch.marks
+        i15 = 3 + future.index(15)
+        assert ch._tips[i15].startswith("75% · 이번 시즌 15일째 ") and " 아직 · 지난 시즌 15일째 " in ch._tips[i15] \
+            and ch._tips[i15].endswith("2,300.00점 · 지난 시즌 순위 6,000위"), ch._tips[i15]
+        assert [t for _a, t in ch._hits] == ch._tips, "뒤 칸 툴팁이 넘긴 한 줄이 아니다"
+        assert _win.elo_diff_chart._values == [None, None, 400.0] + [None] * len(future), _win.elo_diff_chart._values
+        # 고른 구간 줄은 오늘까지(전체를 골라도 1~5일째)
+        assert (_win.elo_span_shown.lo, _win.elo_span_shown.hi) == (1, 5), _win.elo_span_shown
+        # 빠른 구간 — 겹친 날·최근은 오늘까지, 전체는 끝까지
+        qb["overlap"].click()
+        assert zc.span() == (1, 2), zc.span()
+        qb["recent"].click()
+        assert zc.span() == (0, 2), zc.span()
+        qb["all"].click()
+        assert zc.span() == (0, len(zc._labels) - 1), zc.span()
+        # 뒤 칸만 고르면 이번 시즌 선이 없어 그래프를 숨긴다(고른 구간 줄도 없음)
+        zc.set_span(3, len(zc._labels) - 1)
+        _app.processEvents()
+        assert not ch.isVisibleTo(_win) and _win.elo_span_shown is None
+        qb["all"].click()
+        # [순위] 도 지난 시즌 순위를 끝까지
+        _win.seg_elo_view.buttons[1].click()
+        _app.processEvents()
+        assert [x[1] for x in ch._points] == [-7000, -6500, -6000] and ch._ma[-1] == -5500 and ch._tail == [f"{k * 5}%" for k in future]
+        _win.seg_elo_view.buttons[0].click()
+        # [일수] 도 지난 시즌 마지막 기록 날까지
+        _win.seg_elo_axis.buttons[1].click()
+        _app.processEvents()
+        assert zc._labels == ["1일", "3일", "5일"] + [f"{k}일" for k in future] and ch._tail[-1] == "19일", zc._labels
+        # 꼬리 길이 대조 — 틀리면 바로 알린다
+        c = charts.AreaTrendChart()
+        for bad in (dict(ma=[1.0, 2.0]), dict(tips=["a", "b"]), dict(x_dates=[_d(2026, 1, 1), _d(2026, 1, 2)])):
+            try:
+                c.set_data([("a", 1.0, None), ("b", 2.0, None)], x_tail=["c"], **bad)
+            except ValueError:
+                continue
+            raise AssertionError(f"꼬리 길이를 안 맞췄는데 받았다: {bad}")
+    finally:
+        _win._rank_seasons, _win._elo, config.WEB_DATA, config.RANK_COLLECT = keep
+        for k, v in zip(("season/end", "season/start"), keep_notice):
+            st.remove(k) if v is None else st.setValue(k, v)
+        st.remove(_win.ELO_AXIS_KEY)
+        _win.zoom_elo_cmp.set_labels([], None)
         _win.seg_elo_cmp.set_current(0)
         _win.seg_elo_view.set_current(0)
         _win._settings().remove(_win.ELO_VIEW_KEY)
