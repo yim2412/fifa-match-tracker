@@ -568,6 +568,46 @@ def elo_pace_span(curve: list, lo: int, hi: int, ranks: list | None = None) -> E
     return out
 
 
+def share_pct(k: int, length: int) -> int:
+    """날 k 의 진행률을 화면에 적는 정수 %(0.5 올림 · 100 상한). 정수 식이라 부동소수 반올림이 끼지 않는다."""
+    return min((200 * k + length) // (2 * length), 100)
+
+
+def progress_day(k: int, season_days: int, prev_days: int) -> tuple[float, int]:
+    """이번 시즌 날 k → (진행률 0~1, 같은 진행률의 지난 시즌 날). 3.16.3 P3 — 요약 표 "같은 진행률" 줄과 견주기 그래프가 같이 쓴다.
+    지난 날은 k ÷ 이번 길이 × 지난 길이를 0.5 올림(파이썬 round 는 짝수 쪽이라 56 대 49 의 12일째가 10일째가 된다 · 검토 R3),
+    1 이상 지난 길이 이하. 이번 길이를 넘은 날(공지보다 늦게 이어진 시즌)은 100% · 지난 시즌 마지막 날."""
+    kk = min(k, season_days)
+    kp = (2 * kk * prev_days + season_days) // (2 * season_days)
+    return kk / season_days, max(kp, 1)          # kk ≤ 이번 길이라 kp ≤ 지난 길이는 식에서 나온다(위 상한을 따로 두지 않는다)
+
+
+@dataclass
+class ProgressPair:
+    """견주기 진행률 짝 한 칸 — 이번 시즌 날 k 대 같은 진행률의 지난 시즌 날 k_prev. 기록이 없는 쪽은 None."""
+    k: int
+    share: float
+    k_prev: int
+    cur: float | None = None
+    cur_rank: int | None = None
+    prev: float | None = None
+    prev_rank: int | None = None
+
+
+def elo_progress_pairs(p: EloPace | None, season_days: int | None) -> list[ProgressPair]:
+    """`EloPace.curve` 의 날마다(1..경과일) 진행률 짝. 이번·지난 시즌 길이 중 하나라도 모르면 [] — 화면은 일수 기준으로 돌아간다(P4).
+    지난 값은 시즌 전체 `prev_by_day` 에서 — 지난 시즌이 짧으면 이번 경과일보다 뒤 날과도 짝지어진다."""
+    if p is None or not season_days or season_days <= 0 or not p.prev_days:
+        return []
+    rk = {k: r for k, r, _rb in p.ranks}
+    out = []
+    for k, a, _b in p.curve:
+        share, kp = progress_day(k, season_days, p.prev_days)
+        b, rb = p.prev_by_day.get(kp, (None, None))
+        out.append(ProgressPair(k, share, kp, a, rk.get(k), b, rb))
+    return out
+
+
 @dataclass
 class Milestone:
     """점수별 도달 한 줄 — score 점에 처음 닿은 날 k. before 면 기록이 그날부터라 그 전에 이미 닿았을 수 있다(실제 날을 모른다)."""
@@ -576,6 +616,8 @@ class Milestone:
     cur_before: bool = False
     prev: int | None = None                  # None — 지난 시즌은 끝까지 못 닿음(또는 기록 없음)
     prev_before: bool = False
+    cur_pct: int | None = None               # 진행률(화면 정수 %) — 두 시즌 길이를 알 때만(3.16.3)
+    prev_pct: int | None = None
 
     @property
     def gap(self) -> int | None:
@@ -583,6 +625,13 @@ class Milestone:
         if self.cur is None or self.prev is None or self.cur_before or self.prev_before:
             return None
         return self.cur - self.prev
+
+    @property
+    def gap_pp(self) -> int | None:
+        """이번 − 지난(%p) — 화면에 적은 두 정수 % 의 차이(검토 R10). 일수 차이와 같은 조건에서만."""
+        if self.gap is None or self.cur_pct is None or self.prev_pct is None:
+            return None
+        return self.cur_pct - self.prev_pct
 
 
 def _first_reach(days: dict[int, float], score: float) -> tuple[int | None, bool]:
@@ -594,12 +643,15 @@ def _first_reach(days: dict[int, float], score: float) -> tuple[int | None, bool
     return k, (k is not None and k == first and first > 1)
 
 
-def elo_milestones(p: EloPace | None, step: int = config.ELO_MILESTONE_STEP) -> list[Milestone]:
+def elo_milestones(p: EloPace | None, step: int = config.ELO_MILESTONE_STEP,
+                   season_days: int | None = None) -> list[Milestone]:
     """[점수별 도달] — step 점마다 두 시즌이 처음 닿은 날(높은 점수부터). 점수는 두 시즌 기록 안 step 배수만.
     지난 시즌은 시즌 전체(`prev_by_day`) · 이번 시즌은 오늘까지. 머문 날 수가 아니라 처음 닿은 날 — 하루에도 수십 점
-    오르내려 구간을 들락날락한다(11-30 사용자 "점수 달성")."""
+    오르내려 구간을 들락날락한다(11-30 사용자 "점수 달성").
+    season_days(이번 시즌 길이)와 지난 시즌 길이를 둘 다 알면 날마다 진행률 %(`share_pct`)도 채운다(3.16.3 P6)."""
     if p is None:
         return []
+    pct = bool(season_days and season_days > 0 and p.prev_days)
     cur = {k: a for k, a, _b in p.curve if a is not None}
     prev = {k: v for k, (v, _r) in p.prev_by_day.items()}
     vals = list(cur.values()) + list(prev.values())
@@ -610,7 +662,11 @@ def elo_milestones(p: EloPace | None, step: int = config.ELO_MILESTONE_STEP) -> 
     for s in range(hi, lo - 1, -step):
         ck, cb = _first_reach(cur, s)
         pk, pb = _first_reach(prev, s)
-        out.append(Milestone(s, ck, cb, pk, pb))
+        m = Milestone(s, ck, cb, pk, pb)
+        if pct:
+            m.cur_pct = share_pct(ck, season_days) if ck is not None else None
+            m.prev_pct = share_pct(pk, p.prev_days) if pk is not None else None
+        out.append(m)
     return out
 
 
@@ -658,8 +714,7 @@ def elo_pace_summary(p: EloPace | None, span: EloSpan | None, season_days: int |
     if p.prev_days is None:
         out.progress_why = "no_prev"
         return out
-    share = min(k / season_days, 1.0)
-    kp = min(max(round(share * p.prev_days), 1), p.prev_days)
+    share, kp = progress_day(k, season_days, p.prev_days)
     b, rb = p.prev_by_day.get(kp, (None, None))
     out.progress = PaceRow("progress", k, kp, a, rank, b, rb, share, estimated)
     return out

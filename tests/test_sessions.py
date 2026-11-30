@@ -686,6 +686,75 @@ def test_elo_milestones_first_reach_by_hand():
     assert ss.elo_milestones(ss.elo_pace([_er(10, 29, 9, 0, 950.0, 1)], sp, NOW), 100) == [], "100 배수가 범위에 없는데 줄을 만들었다"
 
 
+def test_progress_day_by_hand_3163():
+    # 11-30 실측 길이: 이번 56일(공지 12/24) · 지난 49일. 33일째 = 59% · 33/56×49 = 28.875 → 29일째
+    share, kp = ss.progress_day(33, 56, 49)
+    assert share == 33 / 56 and kp == 29, (share, kp)
+    assert ss.share_pct(33, 56) == 59
+    # 12/56×49 = 10.5 — 사람 셈은 11. 파이썬 round 면 10(짝수 쪽 · 검토 R3)
+    assert ss.progress_day(12, 56, 49)[1] == 11, "x.5 를 짝수 쪽으로 반올림했다"
+    assert ss.progress_day(28, 56, 49)[1] == 25
+    # 하한: 120일 대 49일 1일째 = 0.41 → 0 이지만 1일째(검토 R7 — 56 대 49 에선 1일째도 0.875 라 하한을 못 잰다)
+    assert ss.progress_day(1, 120, 49) == (1 / 120, 1)
+    # 상한: 공지보다 늦게 이어진 시즌 — 100% · 지난 마지막 날
+    assert ss.progress_day(60, 56, 49) == (1.0, 49)
+    assert ss.progress_day(56, 56, 49) == (1.0, 49)
+    # 화면 % 는 0.5 올림 · 100 상한
+    assert ss.share_pct(1, 200) == 1 and ss.share_pct(1, 201) == 0 and ss.share_pct(70, 56) == 100
+
+
+def test_elo_progress_pairs_by_hand_3163():
+    sp = ss.season_spans([S_A, S_B], NOW)                       # 이번 4일째까지 · 지난 시즌 B 49일
+    rows = [_er(9, 15, 9, 0, 1060.0, 4500),                     # B 6일째
+            _er(9, 27, 9, 0, 1200.0, 3000),                     # B 18일째
+            _er(10, 29, 9, 0, 900.0, 9000),                     # 이번 1일째
+            _er(10, 31, 9, 0, 960.0, 6000)]                     # 이번 3일째
+    p = ss.elo_pace(rows, sp, NOW)
+    # 이번 시즌 길이 8일: k/8×49 → 6.1→6 · 12.25→12 · 18.4→18 · 24.5→25(0.5 올림)
+    got = [(x.k, x.share, x.k_prev, x.cur, x.cur_rank, x.prev, x.prev_rank) for x in ss.elo_progress_pairs(p, 8)]
+    assert got == [(1, 1 / 8, 6, 900.0, 9000, 1060.0, 4500),
+                   (2, 2 / 8, 12, None, None, None, None),
+                   (3, 3 / 8, 18, 960.0, 6000, 1200.0, 3000),    # 같은 일수(3일째)엔 지난 기록이 없다 — 진행률 짝이라 18일째
+                   (4, 4 / 8, 25, None, None, None, None)], got
+    # 요약 표 "같은 진행률" 줄과 그래프 짝이 같은 값(식을 한 곳에 둔 것이 지켜지는지)
+    # 요약 줄도 0.5 올림 — 마지막 기록 3일째, 이번 길이 14 → 3/14×49 = 10.5 → 11일째(옛 round 는 10)
+    assert ss.elo_pace_summary(p, None, 14).progress.k_prev == 11, "요약 줄이 0.5 올림 함수를 안 쓴다"
+    g = ss.elo_pace_summary(p, None, 8).progress
+    assert (g.k, g.k_prev, g.prev_elo, g.prev_rank) == (3, 18, 1200.0, 3000), g
+    # 길이를 모르면 [] — 화면은 일수로 돌아간다(P4 · R5)
+    assert ss.elo_progress_pairs(p, None) == [] and ss.elo_progress_pairs(p, 0) == []
+    assert ss.elo_progress_pairs(ss.elo_pace(rows, sp[:1], NOW), 8) == [], "지난 시즌 길이를 모르는데 짝을 지었다"
+    assert ss.elo_progress_pairs(None, 8) == []
+
+
+def test_elo_milestones_progress_pct_3163():
+    sp = ss.season_spans([S_A, S_B], NOW)
+    rows = [_er(9, 10, 9, 0, 1000.0, 5000), _er(9, 12, 9, 0, 1120.0, 4000), _er(9, 20, 9, 0, 1210.0, 3000),
+            _er(10, 29, 9, 0, 990.0, 9000), _er(10, 30, 9, 0, 1101.0, 6000)]
+    p = ss.elo_pace(rows, sp, NOW)
+    by = {m.score: m for m in ss.elo_milestones(p, 100, 56)}
+    # 1,100: 이번 2일째 = 2/56 → 3.57 → 4% · 지난 3일째 = 3/49 → 6.12 → 6% · 차이 −2%p
+    assert (by[1100].cur_pct, by[1100].prev_pct, by[1100].gap_pp) == (4, 6, -2), by[1100]
+    # 1,000: 이번 4% · 지난 1일째 = 2.04 → 2% · +2%p
+    assert (by[1000].cur_pct, by[1000].prev_pct, by[1000].gap_pp) == (4, 2, 2), by[1000]
+    # 1,200: 이번은 아직 — 지난 11일째 = 22.4 → 22%, 차이 없음
+    assert (by[1200].cur_pct, by[1200].prev_pct, by[1200].gap_pp) == (None, 22, None), by[1200]
+    # 길이를 안 주면 % 를 채우지 않는다(일수 기준 그대로)
+    assert all(m.cur_pct is None and m.prev_pct is None and m.gap_pp is None for m in ss.elo_milestones(p, 100))
+    assert all(m.cur_pct is None for m in ss.elo_milestones(ss.elo_pace(rows, sp[:1], NOW), 100, 56))
+    # 지난 기록이 25일째부터라 900 은 "그 전에 닿았을 수 있다" — % 는 적어도 %p 차이는 내지 않는다(일수 차이와 같은 조건)
+    late = [_er(10, 4, 10, 0, 1200.0, 3000), _er(10, 29, 9, 0, 900.0, 9000)]
+    m900 = {m.score: m for m in ss.elo_milestones(ss.elo_pace(late, sp, NOW), 100, 56)}[900]
+    assert m900.prev_before and m900.cur_pct is not None and m900.prev_pct is not None and m900.gap_pp is None, m900
+
+
+def test_notice_end_passed_still_notice_3163():
+    """검토 R12 — 공지 종료일이 지나도 시즌이 이어지면 길이는 공지 그대로(진행률 100% 상한으로 간다)."""
+    import predict
+    g = predict.guess_end(date(2026, 12, 30), date(2026, 10, 29), [49], date(2026, 12, 24))
+    assert g.source == "notice" and g.days == (0,), g
+
+
 def test_elo_pace_states_none_and_empty():
     rows = [_e(10, 30, 9, 0, 900.0)]
     assert ss.elo_pace(rows, [], NOW) is None                   # 시즌표가 없다
