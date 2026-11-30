@@ -9639,6 +9639,7 @@ def test_elo_compare_with_last_season_by_elapsed_day():
         _win._rank_seasons = [sn.Season(90, "시즌 3", _d(2026, 8, 1), _d(2026, 9, 10))]   # 지난 시즌 08-01 08:00~09-10 08:00(40일)
         rows = _elo_rows([("2026-08-02T10:00:00", 2000.0, 9000, "search"),    # 지난 시즌 2일째
                           ("2026-08-05T10:00:00", 2100.0, 8000, "search"),    # 5일째
+                          ("2026-09-10T09:00:00", 2450.0, 6000, "snapshot"),  # 이번 시즌 1일째 — 지난 시즌 기록보다 앞(처음 구간 밖)
                           ("2026-09-11T10:00:00", 2500.0, 5000, "snapshot"),  # 이번 시즌 2일째
                           ("2026-09-12T10:00:00", 2550.0, 4500, "snapshot"),  # 3일째 — 지난 시즌엔 기록이 없는 날
                           ("2026-09-14T10:00:00", 2600.0, 4000, "snapshot")])  # 5일째
@@ -9652,6 +9653,9 @@ def test_elo_compare_with_last_season_by_elapsed_day():
         _win.seg_elo_cmp.buttons[1].click()
         _app.processEvents()
         assert _win.elo_pace_shown is not None and _win.elo_pace_shown.state == "ok"
+        zc = _win.zoom_elo_cmp
+        assert zc.isVisibleTo(_win) and zc._labels == ["1일", "2일", "3일", "5일"], zc._labels
+        assert zc.span() == (1, 3), "처음 구간이 두 시즌이 겹치는 날(2일째)부터가 아니다"
         assert [(x[0], x[1]) for x in ch._points] == [("2일", 2500.0), ("3일", 2550.0), ("5일", 2600.0)], ch._points
         assert ch._ma == [2000.0, None, 2100.0] and ch._ma_name == "지난 시즌", "지난 시즌 같은 날 점수가 아니다"
         assert ch._refs == () and ch._x_dates is None and ch._ranks is None and ch._band is None, "날짜가 다른 컷·순위를 겹쳤다"
@@ -9672,6 +9676,30 @@ def test_elo_compare_with_last_season_by_elapsed_day():
                        and abs(QColor(img.pixel(x, y)).blue() - want.blue()) < 8)
         solid, dash = prev_pixels(False), prev_pixels(True)
         assert solid > 20 and 0 < dash < solid * 0.85, (solid, dash)
+        # 값이 같은 날에도 지난 시즌 선이 보인다(본 선 위에 그린다) — 아래에 그리면 같은 굵기 본 선에 다 묻힌다
+        c = charts.AreaTrendChart()
+        c.resize(600, 260)
+        # 점 둘(곧은 선)이라 본 선과 지난 시즌 선이 정확히 겹친다 — 굽은 선이면 아래에 그려도 삐져나와 빈 검사가 된다
+        c.set_data([("1일", 10.0, None), ("2일", 20.0, None)], axis=charts.Axis.fit([5, 25]),
+                   avg=False, ma=[10.0, 20.0], ma_color=T.CHART_PREV, ma_dashed=True)
+        img, want = c.grab().toImage(), QColor(T.CHART_PREV)
+        same = sum(1 for x in range(img.width()) for y in range(img.height())
+                   if all(abs(u - v) < 8 for u, v in zip(QColor(img.pixel(x, y)).getRgb()[:3], want.getRgb()[:3])))
+        assert same > 100, same
+        # 고른 구간 글 — 두 시즌 오르내림과 같은 날 평균 차이
+        sp = _win.elo_span_shown
+        assert (sp.lo, sp.hi, sp.cur, sp.prev, sp.pairs, sp.gap) == (2, 5, (2500.0, 2600.0), (2000.0, 2100.0), 2, 500.0), sp
+        t = _win.lb_elo_cmp.text()
+        assert "2~5일째" in t and "이번 시즌은 2,500점에서 2,600점으로 100점 올랐습니다." in t, t
+        assert "지난 시즌은 2,000점에서 2,100점으로 100점 올랐습니다." in t, t
+        assert "2일을 같은 날끼리 견주면 이번 시즌이 평균 500점 높습니다." in t, t
+        # 구간을 넓히면(두 번 누르기와 같은 전체) 1일째부터 다시 그리고 글도 따라간다
+        zc.set_span(0, 3)
+        _app.processEvents()
+        assert [x[0] for x in ch._points] == ["1일", "2일", "3일", "5일"] and _win.elo_span_shown.lo == 1
+        assert "이번 시즌은 2,450점에서 2,600점으로 150점 올랐습니다." in _win.lb_elo_cmp.text()
+        zc.set_span(1, 3)
+        _app.processEvents()
         assert not _win.zoom_elo.isVisibleTo(_win) and not _win.lb_elo_band.isVisibleTo(_win)
         t = _win.lb_elo_cmp.text()
         assert _win.lb_elo_cmp.isVisibleTo(_win)
@@ -9682,6 +9710,14 @@ def test_elo_compare_with_last_season_by_elapsed_day():
         _app.processEvents()
         assert ch._refs and ch._x_dates is not None and not _win.lb_elo_cmp.isVisibleTo(_win)
         assert _win.zoom_elo.isVisibleTo(_win), "돌아왔는데 확대 막대가 숨은 채다"
+        assert not zc.isVisibleTo(_win), "이번 시즌인데 견주기 구간 막대가 남았다"
+        # 다시 견주기로 가도 고른 구간을 지킨다(점이 그대로면)
+        zc.set_span(2, 3)
+        _win.seg_elo_cmp.buttons[1].click()
+        _app.processEvents()
+        assert zc.span() == (2, 3), zc.span()
+        _win.seg_elo_cmp.buttons[0].click()
+        _app.processEvents()
         assert "09/10" in _win.gb_elo.title(), "돌아왔는데 제목이 견주기 그대로다"
         # 시즌표가 없으면 견주기를 못 고르고 이번 시즌으로 돌아간다
         _win.seg_elo_cmp.set_current(1)

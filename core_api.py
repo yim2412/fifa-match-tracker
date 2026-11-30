@@ -55,7 +55,7 @@ from specup import (Inputs as SpecInputs, Plan as SpecPlan, SLOT_EMPTY as SPECUP
 from sessions import (PlayTime, Session, SessionLuck, SessionRow, SizeBin, StreakBreak, match_context, period_totals,
                       play_time, session_luck, session_rows, size_bins, split_sessions, streak_break,
                       PaceSide, SeasonPace, SeasonReview, SeasonSpan, StreakNote, season_pace, season_review,
-                      EloPace, elo_pace, season_spans, stored_spans, streak_note, today_wdl, top_scorer,
+                      EloPace, EloSpan, elo_pace, elo_pace_span, season_spans, stored_spans, streak_note, today_wdl, top_scorer,
                       DIVISION_LABELS as BREAK_DIVISION_LABELS, FORMATION_LABELS as BREAK_FORMATION_LABELS)
 from ownerdist import OwnerDist, PosDist, StrataDist, load_dist as load_owner_dist, load_pos_dist, load_strata, stratum_of
 from predict_check import judge_row as judge_predict_row, results as predict_final_results
@@ -154,7 +154,7 @@ __all__ = [
     "PlayTime", "Session", "SessionLuck", "SessionRow", "SizeBin", "StreakBreak", "match_context", "period_totals",
     "play_time", "session_luck", "session_rows", "size_bins", "split_sessions", "streak_break",
     "PaceSide", "SeasonPace", "SeasonReview", "SeasonSpan", "StreakNote", "season_pace", "season_review",
-    "EloPace", "elo_pace", "season_spans", "stored_spans", "streak_note", "today_wdl", "top_scorer",
+    "EloPace", "EloSpan", "elo_pace", "elo_pace_span", "season_spans", "stored_spans", "streak_note", "today_wdl", "top_scorer",
     "BREAK_DIVISION_LABELS", "BREAK_FORMATION_LABELS",
     # habits — N18 공격 루트(2.7.1)
     "AttackRoutes", "ROUTES", "RouteRow", "attack_routes", "classify_route",
@@ -287,7 +287,7 @@ FILTER_PLAN: dict[str, tuple[str, tuple[str, ...]]] = {
         "daily_luck", "luck_expected", "history_runs", "club_values", "lineup_spids", "tc_material", "tc_lineups", "side_colors", "day_delta", "decisive_rate", "score_report", "club_head",
         "dd_band", "fc_rank_range", "rank_of", "reward_board", "top3", "is_minor_color", "minor_formations",
         "usage_counts", "match_context", "period_totals", "play_time", "session_luck", "session_rows", "size_bins",
-        "season_spans", "stored_spans", "elo_pace", "classify_route", "describe_prediction", "predict_for", "reward_brackets",
+        "season_spans", "stored_spans", "elo_pace", "elo_pace_span", "classify_route", "describe_prediction", "predict_for", "reward_brackets",
         "season_end_estimate", "judge_predict_row", "predict_final_results", "ranker_pick_summary", "trait_usage",
         "my_team_color", "recommend", "recommend_candidates", "rank_trend_series", "meta_trend", "elo_hist_series",
         "elo_marker", "data_time", "meta_status", "is_champ", "blank_label", "day_winrate", "emblems_by_name",

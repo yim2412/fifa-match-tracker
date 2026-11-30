@@ -2283,6 +2283,27 @@ def elo_pace_text(p) -> str:
     return "<br>".join(lines)
 
 
+def elo_span_text(s) -> str:
+    """견주기 그래프 아래 막대로 고른 구간 — 두 시즌이 각각 얼마나 오르내렸나 · 같은 날끼리 평균 차이."""
+    if s is None:
+        return ""
+
+    def move(pair) -> str:
+        a, b = pair
+        d = b - a
+        how = f"{d:,.0f}점 올랐습니다" if d > 0 else (f"{-d:,.0f}점 내렸습니다" if d < 0 else "그대로였습니다")
+        return f"{a:,.0f}점에서 {b:,.0f}점으로 {how}" if d else f"{a:,.0f}점 {how}"
+    head = f"<b>{s.lo}~{s.hi}일째</b>에"
+    lines = [f"{head} 이번 시즌은 {move(s.cur)}." if s.cur else f"{head} 이번 시즌 기록은 하루뿐이라 오르내림을 셀 수 없습니다."]
+    lines.append(f"지난 시즌은 {move(s.prev)}." if s.prev else "지난 시즌은 이 구간 기록이 하루 이하라 오르내림을 셀 수 없습니다.")
+    if s.pairs:
+        g = s.gap
+        word = (f"이번 시즌이 평균 {g:,.0f}점 높습니다" if g >= 0.5 else
+                f"이번 시즌이 평균 {-g:,.0f}점 낮습니다" if g <= -0.5 else "평균 차이가 거의 없습니다")
+        lines.append(f"두 시즌 모두 기록이 있는 {s.pairs}일을 같은 날끼리 견주면 {word}.")
+    return " ".join(lines)
+
+
 BAND_NOTE = "띠는 검색하거나 수집할 때 적은 값 사이입니다. 실제 하루 폭보다 좁을 수 있습니다."
 
 
@@ -5408,6 +5429,7 @@ class MainWindow(QMainWindow):
         self.lb_elo_cmp.setVisible(False)
         ev.addWidget(self.lb_elo_cmp)
         self.elo_pace_shown = None   # 테스트가 읽는다(견주기 모드에서 그린 EloPace)
+        self.elo_span_shown = None   # 〃 고른 구간의 EloSpan
         self.elo_chart = charts.AreaTrendChart()
         ev.addWidget(self.elo_chart)
         self.lb_elo_band = self._note_label()
@@ -5416,6 +5438,11 @@ class MainWindow(QMainWindow):
         self.zoom_elo = ZoomBar()   # 55 G1
         self.zoom_elo.range_changed.connect(lambda _a, _b: self._draw_elo_chart())
         ev.addWidget(self.zoom_elo)
+        # 견주기 모드 구간 고르기 — 이름이 "N일" 이라 날짜 막대와 따로 둔다(한 막대를 번갈아 쓰면 바꿀 때마다 고른 구간이 풀린다)
+        self.zoom_elo_cmp = ZoomBar()
+        self.zoom_elo_cmp.range_changed.connect(lambda _a, _b: self._draw_elo_chart())
+        self.zoom_elo_cmp.setVisible(False)
+        ev.addWidget(self.zoom_elo_cmp)
         # 55 점수 리포트(R1~R3) — 하루 점이 R_MIN_POINTS 미만이면 숨김
         self.lb_elo_report = QLabel("")
         self.lb_elo_report.setWordWrap(True)
@@ -16961,6 +16988,9 @@ class MainWindow(QMainWindow):
         cmp = self.seg_elo_cmp.current() == 1
         self.gb_elo.setTitle("ELO(랭킹 점수): 이번 시즌과 지난 시즌 (시즌 시작부터 며칠째)" if cmp else self._elo_title)
         self.zoom_elo.setVisible(not cmp and len(self._elo_points()) >= 3)
+        if not cmp:
+            self.zoom_elo_cmp.setVisible(False)   # 견주기면 _draw_elo_compare 가 점 수로 정한다
+            self.elo_span_shown = None
         self.lb_elo_cmp.setVisible(cmp)
         self._draw_elo_chart()
 
@@ -17010,8 +17040,21 @@ class MainWindow(QMainWindow):
         self.elo_pace_shown = p
         self.lb_elo_band.setVisible(False)
         self.elo_chart.setToolTip("")
-        curve = [(k, a, b) for k, a, b in (p.curve if p else []) if a is not None]
+        days = [(k, a, b) for k, a, b in (p.curve if p else []) if a is not None]
+        zb = self.zoom_elo_cmp
+        labels = [f"{k}일" for k, _a, _b in days]
+        fresh = labels != zb._labels or self._ouid != zb._key
+        zb.set_labels(labels, self._ouid)
+        first = next((i for i, (_k, _a, b) in enumerate(days) if b is not None), None)
+        if fresh and first is not None and first < len(days) - 1:
+            zb.blockSignals(True)            # 처음엔 두 시즌이 겹치는 날부터 — 그 구간이 견줄 곳이다(두 번 누르면 전체)
+            zb.set_span(first, len(days) - 1)
+            zb.blockSignals(False)
+        zb.setVisible(len(days) >= 3)
+        lo, hi = zb.span() if len(days) >= 3 else (0, max(len(days) - 1, 0))
+        curve = days[lo:hi + 1]
         prev = [b for _k, _a, b in curve]
+        self.elo_span_shown = core.elo_pace_span(days, curve[0][0], curve[-1][0]) if len(curve) >= 2 else None
         if len(curve) >= 2:
             has_prev = any(b is not None for b in prev)
             vals = [a for _k, a, _b in curve] + [b for b in prev if b is not None]
@@ -17023,7 +17066,7 @@ class MainWindow(QMainWindow):
         else:
             self.elo_chart.set_data([])
             self.elo_chart.setVisible(False)
-        self.lb_elo_cmp.setText(elo_pace_text(p))
+        self.lb_elo_cmp.setText("<br>".join(x for x in (elo_pace_text(p), elo_span_text(self.elo_span_shown)) if x))
 
     def _render_team_value(self, data, start: datetime) -> None:
         """구단가치 일별(55 V1) — 점수 줄과 같이 적은 값(검색·따라가기). 점 2개 미만이면 그래프 대신 이유 한 줄."""

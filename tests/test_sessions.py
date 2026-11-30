@@ -595,6 +595,19 @@ def test_elo_pace_previous_stored_late_still_compares():
     assert p.curve[0] == (1, 900.0, None)
 
 
+def test_elo_pace_span_by_hand():
+    curve = [(1, 900.0, None), (2, 950.0, 1000.0), (3, None, 1030.0), (4, 1050.0, None), (5, 1010.0, 990.0), (6, 1100.0, 1200.0)]
+    # 4일 1050 은 구간 최고 — 첫·마지막이 아니라 최저·최고를 쓰면 (950, 1050) 이 된다
+    s = ss.elo_pace_span(curve, 2, 5)
+    assert (s.lo, s.hi) == (2, 5)
+    assert s.cur == (950.0, 1010.0), "이번 시즌 구간 첫·마지막 기록이 아니다"            # 2일·5일 — 1일·6일은 구간 밖
+    assert s.prev == (1000.0, 990.0), "지난 시즌 구간 첫·마지막 기록이 아니다"           # 2일·5일(3일 1030 은 가운데)
+    assert s.pairs == 2 and s.gap == ((950 - 1000) + (1010 - 990)) / 2                  # 둘 다 있는 날은 2·5일뿐
+    one = ss.elo_pace_span(curve, 3, 4)
+    assert one.cur is None and one.prev is None and one.pairs == 0 and one.gap is None   # 시즌마다 기록 하루뿐 · 같은 날 없음
+    assert ss.elo_pace_span(curve, 1, 6).cur == (900.0, 1100.0)                          # 양끝 포함
+
+
 def test_elo_pace_states_none_and_empty():
     rows = [_e(10, 30, 9, 0, 900.0)]
     assert ss.elo_pace(rows, [], NOW) is None                   # 시즌표가 없다

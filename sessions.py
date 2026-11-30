@@ -7,7 +7,7 @@
 | `play_time(sessions)` · `period_totals` | [플레이 기록 › 경기 시간] | "경기를 돌린 시간(추정)" — 앉아 있던 시간이 아니다 |
 | `match_context(details, ouid)` · `streak_break(matches, ctx)` | [플레이 기록 › 연패] | 연패 뒤 다음 판을 끊음(승) 대 이어짐으로 — 조건 셋 고정 |
 | `season_spans(seasons, now)` · `season_pace(…)` | [흐름 › 시즌 돌아보기] 맨 위 X1 줄·그래프 | 시즌 시작부터 경과 일수로 맞춘 지난 시즌 같은 시점과의 비교 |
-| `elo_pace(rows, spans, now)` | [승률 그래프 › 점수·예측] [지난 시즌과 견주기] | 경과 일수마다 이번·지난 시즌 점수(그날 마지막 값 · 하루 경계는 시즌 시작 시각) · 점수는 그날 값이라 지난 시즌 기록이 중간부터만 있어도 그린다(`prev_from`) |
+| `elo_pace(rows, spans, now)` · `elo_pace_span(curve, lo, hi)` | [승률 그래프 › 점수·예측] [지난 시즌과 견주기] | 고른 구간에서 두 시즌 오르내림·같은 날 평균 차이 · 경과 일수마다 이번·지난 시즌 점수(그날 마지막 값 · 하루 경계는 시즌 시작 시각) · 점수는 그날 값이라 지난 시즌 기록이 중간부터만 있어도 그린다(`prev_from`) |
 | `season_review(…)` · `top_scorer(…)` | 〃 카드 열둘 | 고른 시즌 한 장 — 늘 저장된 경기에서 그때그때 계산(얼리지 않는다 · U7) |
 | `streak_note(matches, ctx, now)` | 대시보드 머리 칸 한 줄(Y1) | 지금 `Y1_MIN_LOSS` 연패 이상이고 마지막 경기가 `Y1_RECENT_H` 시간 안일 때만 |
 
@@ -504,6 +504,33 @@ def elo_pace(elo_rows: list[dict] | None, spans: list[SeasonSpan], now: datetime
             out.prev_from_date = (prev_span.start + timedelta(days=out.prev_from - 1)).date()
             out.prev_final = prev[max(prev)]
     out.curve = [(k, cur.get(k), prev.get(k)) for k in range(1, days + 1)]
+    return out
+
+
+@dataclass
+class EloSpan:
+    lo: int                                  # 고른 구간 첫 날 k
+    hi: int                                  # 마지막 날 k
+    cur: tuple[float, float] | None = None   # 이번 시즌 (구간 첫 기록, 마지막 기록) — 기록이 둘 이상일 때만
+    prev: tuple[float, float] | None = None  # 지난 시즌 같은 구간 (첫, 마지막)
+    gap: float | None = None                 # 같은 날끼리(둘 다 기록이 있는 날) 이번 − 지난 평균
+    pairs: int = 0                           # 그 날 수
+
+
+def elo_pace_span(curve: list, lo: int, hi: int) -> EloSpan:
+    """`EloPace.curve` 의 날 lo~hi(양끝 포함) 를 두 시즌이 각각 얼마나 오르내렸나 · 같은 날끼리 평균 차이로.
+    오르내림은 구간 안 첫 기록과 마지막 기록 — 시즌마다 기록이 있는 날이 달라 양끝 날이 다를 수 있다."""
+    rows = [(k, a, b) for k, a, b in curve if lo <= k <= hi]
+    out = EloSpan(lo, hi)
+    cur = [a for _k, a, _b in rows if a is not None]
+    prev = [b for _k, _a, b in rows if b is not None]
+    if len(cur) >= 2:
+        out.cur = (cur[0], cur[-1])
+    if len(prev) >= 2:
+        out.prev = (prev[0], prev[-1])
+    both = [a - b for _k, a, b in rows if a is not None and b is not None]
+    if both:
+        out.gap, out.pairs = sum(both) / len(both), len(both)
     return out
 
 

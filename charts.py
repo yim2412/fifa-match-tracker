@@ -242,7 +242,7 @@ class AreaTrendChart(_Chart):
       color      선·점·띠 색(기본 T.CHART_LINE)
       legend     [(이름, 색, 점선?)] — 왼쪽 위 범례
       headline   오른쪽 위 큰 글자(지금 값)
-      ma_color · ma_dashed  ma 선 색·점선(3.16.1 점수 견주기). 색을 주면 굵기도 추이 선과 같게 · 안 주면 예전 회색 가는 선
+      ma_color · ma_dashed  ma 선 색·점선(3.16.1 점수 견주기). 색을 주면 굵기도 추이 선과 같고 본 선 위에 그린다 · 안 주면 예전 회색 가는 선(본 선 아래)
     """
 
     BASE_MIN_H = 170
@@ -371,7 +371,8 @@ class AreaTrendChart(_Chart):
         if self._band is not None:
             self._draw_band(p, xs, y_of, col)
         ref_ends = self._draw_ref_lines(p, y_of, ml, plot_w) if self._refs else []
-        if self._ma is not None:
+        ma_on_top = self._ma is not None and self._ma_color is not None   # 견줄 선(점수 견주기)은 본 선 위에 — 값이 같아도 묻히지 않게
+        if self._ma is not None and not ma_on_top:
             self._draw_ma(p, xs, y_of)
         if self._ranks is not None:
             self._draw_ranks(p, fm, xs, top, bottom, w - mr)
@@ -380,6 +381,8 @@ class AreaTrendChart(_Chart):
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
         p.strokePath(line, pen)
+        if ma_on_top:
+            self._draw_ma(p, xs, y_of)
 
         # 평균선 — 경기 수 가중(승 합 ÷ 경기 합). 승률 그래프 페이지 '평균 승률' 카드와
         # 같은 식이라 두 화면 숫자가 같다. 1px 점선(66 P6), 바탕에 묻히지 않을 만큼만 진하게.
