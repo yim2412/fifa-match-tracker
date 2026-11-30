@@ -7,6 +7,7 @@
 | `play_time(sessions)` · `period_totals` | [플레이 기록 › 경기 시간] | "경기를 돌린 시간(추정)" — 앉아 있던 시간이 아니다 |
 | `match_context(details, ouid)` · `streak_break(matches, ctx)` | [플레이 기록 › 연패] | 연패 뒤 다음 판을 끊음(승) 대 이어짐으로 — 조건 셋 고정 |
 | `season_spans(seasons, now)` · `season_pace(…)` | [흐름 › 시즌 돌아보기] 맨 위 X1 줄·그래프 | 시즌 시작부터 경과 일수로 맞춘 지난 시즌 같은 시점과의 비교 |
+| `elo_pace(rows, spans, now)` | [승률 그래프 › 점수·예측] [지난 시즌과 견주기] | 경과 일수마다 이번·지난 시즌 점수(그날 마지막 값 · 하루 경계는 시즌 시작 시각) · 점수는 그날 값이라 지난 시즌 기록이 중간부터만 있어도 그린다(`prev_from`) |
 | `season_review(…)` · `top_scorer(…)` | 〃 카드 열둘 | 고른 시즌 한 장 — 늘 저장된 경기에서 그때그때 계산(얼리지 않는다 · U7) |
 | `streak_note(matches, ctx, now)` | 대시보드 머리 칸 한 줄(Y1) | 지금 `Y1_MIN_LOSS` 연패 이상이고 마지막 경기가 `Y1_RECENT_H` 시간 안일 때만 |
 
@@ -451,6 +452,58 @@ def season_pace(matches: list[MatchSummary], wins: list, ctx: dict, elo_rows: li
     prev_len = (cutoff - prev_span.start).total_seconds() / 86400
     for k in range(k_count):
         out.curve.append((k + 1, cur_c[k][0], prev_c[k][0] if k < prev_len else None))
+    return out
+
+
+@dataclass
+class EloPace:
+    span: SeasonSpan
+    prev_span: SeasonSpan | None
+    days: int                           # 이번 시즌 경과 일 수(오늘 포함 · 1부터)
+    curve: list = field(default_factory=list)   # [(날 k, 이번 점수 | None, 지난 시즌 같은 날 점수 | None)] k = 1..days
+    state: str = "ok"                   # ok · none(지난 시즌이 시즌표에 없다) · empty(지난 시즌 점수 기록이 없다)
+    prev_from: int | None = None        # 지난 시즌 기록이 있는 첫 날 k(1 이면 시작부터 있다)
+    prev_from_date: date | None = None
+    prev_final: float | None = None     # 지난 시즌 마지막 점수 기록
+    prev_days: int | None = None        # 지난 시즌 길이(일)
+
+
+def _daily_marks(marks: list, start: datetime, end: datetime | None) -> dict[int, float]:
+    """구간 안 (시각, 점수) → {날 k: 그날 마지막 점수}. 날은 시작 시각부터 24시간씩(1부터)."""
+    out: dict[int, float] = {}
+    for t, v in marks:                  # 시각 순 — 늦은 값이 덮는다
+        if t < start or (end is not None and t >= end):
+            continue
+        out[int((t - start).total_seconds() // 86400) + 1] = v
+    return out
+
+
+def elo_pace(elo_rows: list[dict] | None, spans: list[SeasonSpan], now: datetime) -> EloPace | None:
+    """가장 최근 시작한 시즌(spans[0] — `season_spans` 순서) 의 날 k 점수 대 바로 앞 시즌 날 k 점수.
+    승률(season_pace)과 달리 지난 시즌 저장이 늦게 시작해도 견준다 — 누적이 아니라 그날 값이라서. 시즌표가 비면 None."""
+    if not spans:
+        return None
+    span = spans[0]
+    hi = span.end if span.end is not None else now
+    days = max(math.ceil((hi - span.start).total_seconds() / 86400), 1)
+    marks = _elo_marks(elo_rows)
+    cur = _daily_marks(marks, span.start, span.end)
+    prev_span = spans[1] if len(spans) > 1 else None
+    out = EloPace(span, prev_span, days)
+    prev: dict[int, float] = {}
+    if prev_span is None:
+        out.state = "none"
+    else:
+        prev = _daily_marks(marks, prev_span.start, prev_span.end)
+        if prev_span.end is not None:
+            out.prev_days = round((prev_span.end - prev_span.start).total_seconds() / 86400)
+        if not prev:
+            out.state = "empty"
+        else:
+            out.prev_from = min(prev)
+            out.prev_from_date = (prev_span.start + timedelta(days=out.prev_from - 1)).date()
+            out.prev_final = prev[max(prev)]
+    out.curve = [(k, cur.get(k), prev.get(k)) for k in range(1, days + 1)]
     return out
 
 

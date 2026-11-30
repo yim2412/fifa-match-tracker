@@ -9631,6 +9631,51 @@ def test_elo_chart_draws_current_season_with_cut_lines():
         _win._render_elo()
 
 
+def test_elo_compare_with_last_season_by_elapsed_day():
+    from datetime import date as _d
+    keep = (_win._rank_seasons, dict(_win._elo), config.WEB_DATA, config.RANK_COLLECT)
+    try:
+        config.WEB_DATA, config.RANK_COLLECT = True, True
+        _win._rank_seasons = [sn.Season(90, "시즌 3", _d(2026, 8, 1), _d(2026, 9, 10))]   # 지난 시즌 08-01 08:00~09-10 08:00(40일)
+        rows = _elo_rows([("2026-08-02T10:00:00", 2000.0, 9000, "search"),    # 지난 시즌 2일째
+                          ("2026-08-05T10:00:00", 2100.0, 8000, "search"),    # 5일째
+                          ("2026-09-11T10:00:00", 2500.0, 5000, "snapshot"),  # 이번 시즌 2일째
+                          ("2026-09-12T10:00:00", 2550.0, 4500, "snapshot"),  # 3일째 — 지난 시즌엔 기록이 없는 날
+                          ("2026-09-14T10:00:00", 2600.0, 4000, "snapshot")])  # 5일째
+        cuts = {200: [("2026-09-11T10:00:00", 4300.0)]}
+        _win._on_elo_ready(_OUID, _elo_data(rows, cuts))
+        _win._go_page("승률 그래프", "점수·예측")
+        _app.processEvents()
+        ch = _win.elo_chart
+        assert ch._refs and ch._x_dates is not None and _win.elo_pace_shown is None, "처음부터 견주기로 그렸다"
+        assert _win.zoom_elo.isVisibleTo(_win), "점 셋인데 확대 막대가 없다(아래 숨김 단언이 빈 단언이 된다)"
+        _win.seg_elo_cmp.buttons[1].click()
+        _app.processEvents()
+        assert _win.elo_pace_shown is not None and _win.elo_pace_shown.state == "ok"
+        assert [(x[0], x[1]) for x in ch._points] == [("2일", 2500.0), ("3일", 2550.0), ("5일", 2600.0)], ch._points
+        assert ch._ma == [2000.0, None, 2100.0] and ch._ma_name == "지난 시즌", "지난 시즌 같은 날 점수가 아니다"
+        assert ch._refs == () and ch._x_dates is None and ch._ranks is None and ch._band is None, "날짜가 다른 컷·순위를 겹쳤다"
+        assert not _win.zoom_elo.isVisibleTo(_win) and not _win.lb_elo_band.isVisibleTo(_win)
+        t = _win.lb_elo_cmp.text()
+        assert _win.lb_elo_cmp.isVisibleTo(_win)
+        assert "5일째 점수는 2,600.00점입니다. 지난 시즌 같은 날은 2,100.00점이었습니다(+500.00)." in t, t
+        assert "8월 2일(2일째)부터" in t and "40일 동안" in t and "2,100.00점입니다" in t, t
+        # 이번 시즌으로 돌아오면 날짜 축·컷이 돌아온다
+        _win.seg_elo_cmp.buttons[0].click()
+        _app.processEvents()
+        assert ch._refs and ch._x_dates is not None and not _win.lb_elo_cmp.isVisibleTo(_win)
+        assert _win.zoom_elo.isVisibleTo(_win), "돌아왔는데 확대 막대가 숨은 채다"
+        # 시즌표가 없으면 견주기를 못 고르고 이번 시즌으로 돌아간다
+        _win.seg_elo_cmp.set_current(1)
+        _win._rank_seasons = []
+        _win._render_elo()
+        assert _win.seg_elo_cmp.current() == 0 and not _win.seg_elo_cmp.buttons[1].isEnabled()
+    finally:
+        _win._rank_seasons, _win._elo, config.WEB_DATA, config.RANK_COLLECT = keep
+        _win.seg_elo_cmp.set_current(0)
+        _win._render_elo()
+
+
 def test_elo_empty_states_by_cause():
     keep = (dict(_win._elo), config.WEB_DATA, config.RANK_COLLECT)
     one = _elo_rows([(datetime.now().isoformat(timespec="seconds"), 3000.0, 5000, "search")])

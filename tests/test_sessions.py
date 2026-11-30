@@ -563,6 +563,47 @@ def test_streak_note_weak_flag_flips_at_min_cond_and_significance_follows_the_ta
     assert sum(w1.after) == MIN_COND - 1 and w1.weak
 
 
+# ── 지난 시즌과 견주기(점수) — elo_pace ─────────────────────────────────────────
+def _e(mo, d, h, mi, elo):
+    return {"taken_at": datetime(2026, mo, d, h, mi).isoformat(), "elo": elo}
+
+
+def test_elo_pace_same_elapsed_day_by_hand():
+    sp = ss.season_spans([S_A, S_B], NOW)                       # 지금 시즌 10-29 08:00~ · 지난 시즌 B 09-10 08:00~10-29 08:00
+    rows = [_e(9, 10, 8, 0, 1000.0),                            # B 1일째 첫 순간
+            _e(9, 11, 7, 59, 1010.0),                           # 아직 B 1일째(8시 전) — 같은 날 늦은 값이 이긴다
+            _e(9, 12, 9, 0, 1050.0),                            # B 3일째
+            _e(10, 29, 7, 59, 1400.0),                          # B 마지막 순간(49일째) — 이번 시즌이 아니다
+            _e(10, 29, 8, 0, 900.0),                            # 이번 1일째 첫 순간
+            _e(10, 31, 20, 0, 960.0),                           # 이번 3일째
+            _e(10, 31, 9, 0, 940.0)]                            # 같은 3일째인데 이른 시각 — 줄 순서와 무관하게 늦은 값
+    p = ss.elo_pace(rows, sp, NOW)
+    assert p.days == 4 and p.state == "ok"
+    assert p.curve == [(1, 900.0, 1010.0), (2, None, None), (3, 960.0, 1050.0), (4, None, None)], p.curve
+    assert p.prev_from == 1 and p.prev_from_date == date(2026, 9, 10)
+    assert p.prev_final == 1400.0 and p.prev_days == 49
+    # 지금이 시작 1분 뒤여도 1일째 하나는 있다
+    assert ss.elo_pace(rows, sp, _t(10, 29, 8, 1)).days == 1
+    assert ss.elo_pace(rows, sp, _t(11, 2, 9)).days == 5               # 4일 1시간이면 5일째(반올림 아님)
+
+
+def test_elo_pace_previous_stored_late_still_compares():
+    sp = ss.season_spans([S_A, S_B], NOW)
+    rows = [_e(10, 4, 10, 0, 1200.0), _e(10, 29, 9, 0, 900.0)]  # B 25일째부터만 — 승률과 달리 버리지 않는다
+    p = ss.elo_pace(rows, sp, NOW)
+    assert p.state == "ok" and p.prev_from == 25 and p.prev_from_date == date(2026, 10, 4)
+    assert p.curve[0] == (1, 900.0, None)
+
+
+def test_elo_pace_states_none_and_empty():
+    rows = [_e(10, 30, 9, 0, 900.0)]
+    assert ss.elo_pace(rows, [], NOW) is None                   # 시즌표가 없다
+    only = ss.elo_pace(rows, ss.season_spans([S_B], NOW)[:1], NOW)
+    assert only.state == "none" and only.prev_from is None
+    empty = ss.elo_pace(rows, ss.season_spans([S_A, S_B], NOW), NOW)
+    assert empty.state == "empty" and empty.prev_final is None and empty.curve[1] == (2, 900.0, None)
+
+
 import watchdog  # noqa: E402 — 테스트 하나마다 시간 한도(멈추면 실패 + 호출 스택)
 
 

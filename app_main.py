@@ -2254,6 +2254,35 @@ def season_title(start: datetime, known: bool) -> str:
     return f"지금 시즌 ({start:%m/%d}~)" if known else f"최근 {config.ELO_FALLBACK_DAYS}일"
 
 
+def elo_pace_text(p) -> str:
+    """[지난 시즌과 견주기] 위 글 — 오늘(마지막 기록 날) 점수 대 지난 시즌 같은 날 · 지난 시즌 저장 범위 · 지난 시즌 마지막 점수."""
+    if p is None:
+        return "시즌표가 없어 시즌끼리 견줄 수 없습니다."
+    lines = []
+    got = [(k, a, b) for k, a, b in p.curve if a is not None]
+    if got:
+        k, a, b = got[-1]
+        line = f"{k}일째 점수는 {a:,.2f}점입니다."
+        if b is not None:
+            line += f" 지난 시즌 같은 날은 {b:,.2f}점이었습니다({a - b:+,.2f})."
+        elif p.state == "ok":
+            line += " 지난 시즌 같은 날의 점수 기록은 없습니다."
+        lines.append(line)
+    else:
+        lines.append("이번 시즌 점수 기록이 아직 없습니다.")
+    if p.state == "none":
+        lines.append("견줄 지난 시즌이 시즌표에 없습니다.")
+    elif p.state == "empty":
+        lines.append("지난 시즌 점수 기록이 없습니다. 점수는 검색하거나 따라가기로 수집한 날만 남습니다.")
+    else:
+        if p.prev_from and p.prev_from > 1:
+            d = p.prev_from_date
+            lines.append(f"지난 시즌 점수는 {d.month}월 {d.day}일({p.prev_from}일째)부터 저장되어 있습니다.")
+        if p.prev_days is not None and p.prev_final is not None:
+            lines.append(f"지난 시즌({p.prev_span.label})은 {p.prev_days}일 동안 이어졌고 마지막 점수는 {p.prev_final:,.2f}점입니다.")
+    return "<br>".join(lines)
+
+
 BAND_NOTE = "띠는 검색하거나 수집할 때 적은 값 사이입니다. 실제 하루 폭보다 좁을 수 있습니다."
 
 
@@ -5361,6 +5390,10 @@ class MainWindow(QMainWindow):
         self.btn_elo_track.setStyleSheet(T.OUTLINE_BUTTON_QSS)
         self.btn_elo_track.clicked.connect(self._on_elo_track_clicked)
         self.seg_elo = self._day_hour_switch()
+        # 지난 시즌과 견주기 — 가로축을 시즌 시작부터 N일째로 바꿔 두 시즌 점수를 겹친다(sessions.elo_pace)
+        self.seg_elo_cmp = Segmented(["이번 시즌", "지난 시즌과 견주기"])
+        self.seg_elo_cmp.changed.connect(lambda _i: self._on_elo_cmp_changed())
+        top.addWidget(self.seg_elo_cmp, 0, Qt.AlignmentFlag.AlignTop)
         top.addWidget(self.seg_elo, 0, Qt.AlignmentFlag.AlignTop)
         top.addWidget(self.btn_elo_track)
         ev.addLayout(top)
@@ -5368,6 +5401,12 @@ class MainWindow(QMainWindow):
         self.lb_elo_note.setWordWrap(True)
         self.lb_elo_note.setStyleSheet(f"color: {T.TEXT_DIM};")
         ev.addWidget(self.lb_elo_note)
+        self.lb_elo_cmp = QLabel("")
+        self.lb_elo_cmp.setWordWrap(True)
+        self.lb_elo_cmp.setStyleSheet(f"color: {T.TEXT};")
+        self.lb_elo_cmp.setVisible(False)
+        ev.addWidget(self.lb_elo_cmp)
+        self.elo_pace_shown = None   # 테스트가 읽는다(견주기 모드에서 그린 EloPace)
         self.elo_chart = charts.AreaTrendChart()
         ev.addWidget(self.elo_chart)
         self.lb_elo_band = self._note_label()
@@ -16881,8 +16920,11 @@ class MainWindow(QMainWindow):
         self.lb_elo_report.setText("<br>".join(report))
         self.lb_elo_report.setVisible(bool(report))
         self.zoom_elo.set_labels([p["at"].strftime("%m/%d") for p in pts], self._ouid)
-        self.zoom_elo.setVisible(len(pts) >= 3)
-        self._draw_elo_chart()
+        has_seasons = bool(self._rank_seasons)
+        self.seg_elo_cmp.set_option_enabled(1, has_seasons, "" if has_seasons else "시즌표가 없어 시즌끼리 견줄 수 없습니다")
+        if not has_seasons:
+            self.seg_elo_cmp.set_current(0)
+        self._on_elo_cmp_changed()
         self._render_team_value(data, start)
         self._render_squad_cmp()
 
@@ -16913,8 +16955,19 @@ class MainWindow(QMainWindow):
                         item.setFont(bold)
         self.tbl_squad_cells.setSortingEnabled(True)
 
+    def _on_elo_cmp_changed(self) -> None:
+        """[이번 시즌 | 지난 시즌과 견주기] — 견주기는 가로축이 날짜가 아니라 경과 일수라 확대 막대를 숨긴다."""
+        cmp = self.seg_elo_cmp.current() == 1
+        self.zoom_elo.setVisible(not cmp and len(self._elo_points()) >= 3)
+        self.lb_elo_cmp.setVisible(cmp)
+        self._draw_elo_chart()
+
     def _draw_elo_chart(self) -> None:
-        """ELO 그래프 — 확대 막대(zoom_elo)가 고른 날만(55 G1)."""
+        """ELO 그래프 — 확대 막대(zoom_elo)가 고른 날만(55 G1). 견주기 모드면 _draw_elo_compare."""
+        if self.seg_elo_cmp.current() == 1:
+            self._draw_elo_compare()
+            return
+        self.elo_pace_shown = None
         data = self._elo.get(self._ouid) if self._ouid else None
         lo, hi = self.zoom_elo.span()
         pts = self._elo_points()[lo:hi + 1]
@@ -16946,6 +16999,29 @@ class MainWindow(QMainWindow):
             band=band, legend=legend, headline=f"{self._elo_points()[-1]['elo']:,.2f}")
         self.lb_elo_band.setVisible(any(band))
         self.elo_chart.setToolTip(self._elo_cut_tip(data))
+
+    def _draw_elo_compare(self) -> None:
+        """지난 시즌과 견주기 — 경과 일수 축 두 줄(시즌 돌아보기 승률 그래프와 같은 꼴). 컷·순위·띠는 그리지 않는다(날짜가 다른 두 시즌)."""
+        data = self._elo.get(self._ouid) if self._ouid else None
+        now = datetime.now()
+        p = core.elo_pace(data.rows if data else [], core.season_spans(self._rank_seasons, now), now)
+        self.elo_pace_shown = p
+        self.lb_elo_band.setVisible(False)
+        self.elo_chart.setToolTip("")
+        curve = [(k, a, b) for k, a, b in (p.curve if p else []) if a is not None]
+        prev = [b for _k, _a, b in curve]
+        if len(curve) >= 2:
+            has_prev = any(b is not None for b in prev)
+            vals = [a for _k, a, _b in curve] + [b for b in prev if b is not None]
+            legend = [("이번 시즌", T.CHART_LINE, False)] + ([("지난 시즌", T.CHART_NEUTRAL, False)] if has_prev else [])
+            self.elo_chart.set_data([(f"{k}일", a, None) for k, a, _b in curve], axis=charts.Axis.fit(vals), avg=False,
+                                    ma=prev if has_prev else None, ma_name="지난 시즌", legend=legend,
+                                    headline=f"{curve[-1][1]:,.2f}")
+            self.elo_chart.setVisible(True)
+        else:
+            self.elo_chart.set_data([])
+            self.elo_chart.setVisible(False)
+        self.lb_elo_cmp.setText(elo_pace_text(p))
 
     def _render_team_value(self, data, start: datetime) -> None:
         """구단가치 일별(55 V1) — 점수 줄과 같이 적은 값(검색·따라가기). 점 2개 미만이면 그래프 대신 이유 한 줄."""
