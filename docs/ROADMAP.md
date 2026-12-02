@@ -207,6 +207,24 @@
   4. [정보] 에 1시간 기록 상태 한 줄을 둡니다: 마지막 기록 시각, 몇 명 중 몇 명 성공, 실패 사유. 안 보이면 멈춰도 며칠 뒤에야 압니다.
 - 보관 기간 제한은 두지 않습니다(10명을 1년 기록해도 약 9만 줄).
 
+**124 세부 설계 초안 (12-02 · 계획 검토 전)**
+
+조각은 셋입니다. 조각마다 커밋하고, 셋이 끝나야 공개합니다.
+
+| 조각 | 파일 | 바꾸는 것 |
+|---|---|---|
+| ⓪ 실측(코드 무수정) | `tools/` 임시 스크립트(스크래치) | ① 닉네임 검색 응답에 `rank_advice` 기준 시각이 있는지(`ranker._REF_TIME` 이 검색 페이지에서도 잡히는지) · ② 정각 뒤 몇 분에 기준 시각이 바뀌는지 하루 몇 번 더 재기(R2 는 2회뿐) · ③ 컷 쪽 10개를 한 번에 받는 시간. 기준 시각이 검색 응답에 없으면 컷 쪽 하나에서 읽어 같은 회차의 시각으로 씁니다. |
+| ① 저장 | `store.py` | `elo_history` 에 `win`·`draw`·`lose` 열을 `team_value` 와 같은 꼴(`ALTER TABLE` · 옛 버전은 열 이름을 적어 넣으므로 비워 둠)로 더합니다. 출처 `source="hourly"` · 시각은 넥슨 기준 시각. 새 표 `elo_cut_hourly(taken_at, rank, elo, PRIMARY KEY(taken_at, rank))` 는 fifa.db 에 둡니다(랭킹 수집과 따로 켜므로 rank.db 에 두지 않습니다). 새 표는 `RESET_WIPE` 에. `SCHEMA_VERSION` 올림. |
+| ① 받기 | 새 파일 `trackhourly.py` | `run(conn, tracked, now)` 한 바퀴: 계정마다 오픈API 로 지금 닉네임 → `ranker.fetch_manager_rank` → `profile_sn` 대조(다르면 건너뛰고 사유) → 기준 시각이 그 계정 마지막 hourly 줄과 같으면 안 적음 → 시즌 점검(빈 랭킹 · 기준 시각이 시즌 시작 `SEASON_CUTOFF_H` 앞뒤로 어긋남)이면 안 적음. 컷은 `RANK_CUT_RANKS` 쪽만 `ranker.fetch_rank_page`. 예외는 올리지 않고 상태(성공 수 · 사유)로 돌려줍니다. 요청은 전부 `web_get` 을 거칩니다(`_web_calls()` 에 한 줄). |
+| ② 예약 | `app_main.py` | `TrackHourlyScheduler(QObject)` — 다른 예약(`RankCollectScheduler` 등)과 같은 셸 수명 꼴 · 10분 틱 · 매시 `TRACK_HOURLY_MINUTE`(제안 70분 = 다음 정각 10분) 지나면 한 번 · 작업 스레드 `TrackHourlyWorker(Worker)` · `WRITES` 에 fifa · **`GameWatch` 의 pause 에 잇지 않습니다**(사용자 결정 · 주석에 11-06 건). 끝나면 `EloLoader` 를 다시 띄워 그래프를 갱신합니다. |
+| ② 설정 | `config.py` · [정보] | 토글 `TRACK_HOURLY`(재할당 전역 · `.env` · 기본 꺼짐) · 랭킹 수집 토글과 따로 · 웹 데이터가 꺼져 있으면 켜지지 않음. `ELO_TRACK_MAX` 10. [정보] 에 상태 한 줄. |
+| ② 안내 | `notice.py` | 새 자동 요청 한 줄 · `NOTICE_VERSION` 올림 · `CHANGES` 한 덩이 · 동의 전에는 받지 않음(관문 `config.track_hourly_allowed()`). |
+| ③ 그리기 | `app_main._render_elo` · `charts.AreaTrendChart` | [시간별] 에서 hourly 줄을 씁니다. 빈칸이 `TRACK_GAP_H`(2시간)를 넘으면 선을 끊고 그 자리 말풍선 "기록 없음". `AreaTrendChart` 에 끊김 자리 인자를 더하고, 안 쓰면 얼린 사본과 같아야 합니다(`test_area_chart_defaults_unchanged`). 시간별 컷 선도 같은 그래프에. |
+
+- 테스트: `tests/test_trackhourly.py` 새 파일(가짜 넥슨) — 같은 기준 시각 두 번이면 한 줄 · 닉네임 바뀜 · `profile_sn` 다름 · 점검 중 빈 랭킹 · 429 · 웹 데이터 끔이면 요청 0 · 게임 중에도 돔 · 지우기 걸쇠 중엔 안 돔. `test_demo` 의 요청 0 · `test_storage` 의 새 표 분류 · `test_rules` 의 `_web_calls()`.
+- 변이: 기준 시각 같음 비교 · `profile_sn` 비교 · 빈칸 문턱 `>` ↔ `>=` · 게임 pause 를 잇는 줄(잇게 바꾸면 "게임 중에도 돔" 테스트가 FAIL).
+- 열린 질문(계획 검토 때): 앱이 꺼져 있다 켜졌을 때 바로 한 번 받을지, 다음 정각을 기다릴지(제안: 켤 때 바로 한 번) · PC 가 잠자기에서 깼을 때 같은 처리.
+
 **④ 노트북 수집 전용 모드(129 · 중간 · 124 다음).** 사용자: "노트북에서는 뭐 안 건들이고 메인 pc 에서만 작업 하고 싶어서".
 - 노트북은 처음 한 번만 만집니다: 설치 · 키 · 웹 데이터 동의 · [수집 전용 모드] 켜기(트레이 · 자동 실행 · 1시간 기록만 · 랭킹 1만 명 수집은 끔) · 공유 폴더 정하기(앱이 만들고 공유 방법을 안내합니다).
 - 그래서 124 의 1시간 기록은 랭킹 수집 토글과 **따로** 켜고 끕니다(지금 따라가기 기록은 1만 명 수집 결과에서 옮겨 적는 구조라 랭킹 수집이 켜져야 돕니다).
