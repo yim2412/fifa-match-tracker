@@ -171,6 +171,26 @@
 **② 구단가치 그래프(3.16.5 · 낮음).** 지금은 `Axis.fit`(눈금 셋)이라 250억 간격에 −250억까지 내려갑니다.
 축 아래 끝은 0, 눈금은 `fit_grid` 꼴로 촘촘하게, 높이는 키웁니다(값은 `config` 에). 앞뒤 날과 견주어 크게 튀는 값(11/25 3억 꼴)은 선에서 빼고 말풍선에만 "튀는 값"으로 남깁니다(사용자: 추천안).
 
+**3.16.5 세부 설계 (12-02 · 구현 전)**
+
+| 파일 | 바꾸는 것 |
+|---|---|
+| `charts.py` | `_Chart.event(e)` 를 새로 둡니다. `QEvent.Type.ToolTip` 이면 `e.pos()` 를 `_hits` 에서 찾고, 맞으면 `QToolTip.showText(e.globalPos(), 글, self)` 뒤 `True` 를 돌려 부모로 안 넘깁니다. 못 찾으면 `super().event(e)` 그대로입니다(그래프 자신의 `setToolTip` 이 있으면 그것, 없으면 부모 상자의 용어 말풍선). `mouseMoveEvent` 는 건드리지 않습니다. `RingGauge`(957줄)는 `_hits` 가 비어 있어 지금과 같습니다. |
+| `charts.py` | `Axis.fit_grid` 에 `floor: float \| None = None` 을 더합니다. 주면 `lo = max(lo, floor)` 이고 눈금도 그 위만 둡니다. 안 주면 지금과 똑같습니다(점수 그래프 골든 그대로). |
+| `app_main.py` `_draw_team_value_chart` | `Axis.fit(...)` 을 `Axis.fit_grid(..., steps=config.TEAM_VALUE_GRID_STEPS, max_cells=config.TEAM_VALUE_GRID_MAX_CELLS, floor=0)` 으로 바꿉니다. 튀는 값 거르기는 그리기 전에 `team_value_outliers(vals)` 로 고르고, 고른 점은 값 자리에 `None` 을 넣어 선에서 빼고 말풍선 글에 "튀는 값 3억(그리지 않음)" 을 붙입니다. 축 계산에도 넣지 않습니다. |
+| `app_main.py` 만들 때(5697줄) | `self.team_value_chart.setMinimumHeight(config.TEAM_VALUE_CHART_MIN_H)` 한 줄. |
+| `config.py` | `TEAM_VALUE_CHART_MIN_H`(제안 260) · `TEAM_VALUE_GRID_STEPS`(억 단위 `(1, 2, 5, 10, 20, 50, 100, 200, 500)`) · `TEAM_VALUE_GRID_MAX_CELLS`(제안 8) · `TEAM_VALUE_SPIKE_RATIO`(제안 0.5 — 앞뒤 이웃 둘의 작은 쪽보다 이만큼 넘게 벗어나면 튀는 값) |
+
+- 튀는 값 규칙(내 판단 · 실측 전): 이웃이 양쪽에 다 있는 점만 봅니다. 양 끝 점은 비교할 이웃이 하나라 거르지 않습니다(마지막 날 진짜로 크게 바뀐 값을 숨기지 않게). 구현 첫 단계에서 이 PC 실데이터의 구단가치 줄 전체에 규칙을 돌려 몇 개가 걸리는지 먼저 세고, 11/25 하나만 걸리는지 확인한 뒤 문턱을 정합니다.
+- `None` 점: `AreaTrendChart` 가 값 `None` 을 받는지 먼저 확인합니다. 못 받으면 점을 목록에서 빼고 x 날짜만 남기는 쪽으로 합니다(날짜 축이라 칸이 비어 보입니다).
+- 테스트(`tests/test_ui_smoke.py`):
+  1. 말풍선: 부모 상자에 `setToolTip("용어")` 를 단 그래프에 `QHelpEvent(ToolTip, 띠 안 좌표)` 를 보내 `QToolTip.text()` 가 날짜 글인지 봅니다. 띠 밖 좌표면 이벤트가 무시되는지(부모로 넘어가는지) 봅니다. 먼저 고치기 전 코드에서 첫 단언이 실패하는 것을 확인합니다(보호 장치 규칙).
+  2. 축: 값 `[150, 160, 3, 170]` 억이면 `axis.lo == 0` 이고 3억 점이 `_hits` 글에 "튀는 값" 으로 남는지, 값 `[150, 160, 170]` 이면 `lo > 0` 이고 눈금이 3개보다 많은지 봅니다.
+  3. 배선: `TEAM_VALUE_CHART_MIN_H` 를 기본값이 아닌 값으로 바꿔 그래프 최소 높이가 따라오는지 봅니다.
+- 변이: `event` 의 `return True` 를 지우기 · `floor` 줄 지우기 · 튀는 값 비교 `>` ↔ `>=` · `None` 대입 지우기. 넷 다 빨개져야 합니다.
+- 화면 확인: 실데이터 사본으로 오프스크린 1280×720 PNG 를 떠서 구단가치 그래프가 0~200억 사이에서 눈금이 여러 줄로 나오는지 봅니다. 점수 그래프의 말풍선은 실제 exe 에서 마우스를 멈춰 확인합니다.
+- 공개: 3.16.5 · CHANGELOG 한 절 · 이용 안내 바뀌지 않음.
+
 **③ 따라가기 1시간 기록(124 · 중간 · 설계 먼저).**
 - 넥슨 사정: 데이터센터 랭킹은 1시간 단위로 갱신되고 정각 뒤 36~66분 사이에 바뀝니다(DONE.md 실측 장부 R1·R2). 그 사이 등수 변화는 넥슨이 주지 않습니다. 오픈API 경기 기록에도 점수와 등수 변화가 없습니다(픽스처로 확인).
 - 따라가기 최대 5명에서 10명으로(`ELO_TRACK_MAX`). 매시 정각 70분 즈음 계정마다 `ranker.fetch_manager_rank` 를 한 번 부릅니다. 기준 시각이 지난번과 같으면 적지 않습니다.
