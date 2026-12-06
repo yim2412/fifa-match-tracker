@@ -23,7 +23,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt
+from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import (QColor, QFont, QFontMetrics, QPainter,
                          QPainterPath, QPen, QPolygonF)
 from PySide6.QtWidgets import QToolTip, QWidget
@@ -120,6 +120,17 @@ class _Chart(QWidget):
                 return
         QToolTip.hideText()
 
+    def event(self, e) -> bool:
+        # 마우스를 멈추면 Qt 가 ToolTip 이벤트를 보낸다. 그래프에 setToolTip 이 없으면 부모 상자(용어 말풍선)로 올라가
+        # mouseMoveEvent 가 띄운 날짜 말풍선을 덮었다(3.16.5). 띠 안이면 여기서 받고 부모로 안 넘긴다.
+        if e.type() == QEvent.Type.ToolTip:
+            pos = QPointF(e.pos())
+            for area, text in self._hits:
+                if area.contains(pos):
+                    QToolTip.showText(e.globalPos(), text, self)
+                    return True
+        return super().event(e)
+
     def leaveEvent(self, event) -> None:
         QToolTip.hideText()
         super().leaveEvent(event)
@@ -194,15 +205,18 @@ class Axis:
 
     @staticmethod
     def fit_grid(values, steps=ELO_GRID_STEPS, max_cells: int = ELO_GRID_MAX_CELLS,
-                 fmt: str = "{:,.0f}", name: str = "ELO") -> "Axis":
+                 fmt: str = "{:,.0f}", name: str = "ELO", floor: float | None = None) -> "Axis":
         """점수 축 — 위아래 10% 여백을 덮고 눈금을 steps 중 칸이 max_cells 이하인 가장 촘촘한 간격마다(fit 은 늘 눈금 셋).
-        끝까지 넘치면 가장 넓은 간격을 쓴다(칸이 상한을 넘어도 값은 다 덮는다)."""
+        끝까지 넘치면 가장 넓은 간격을 쓴다(칸이 상한을 넘어도 값은 다 덮는다).
+        floor 를 주면 아래 여백이 그 밑으로 안 내려간다(구단가치는 0 밑이 없다 · 3.16.5). 눈금 간격의 배수여야 한다(0)."""
         vals = [v for v in values if v is not None]
         if not vals:
             return Axis.fit(vals, fmt, name)
         vmin, vmax = min(vals), max(vals)
         span = (vmax - vmin) or max(abs(vmax) * 0.02, 1.0)
         lo_raw, hi_raw = vmin - span * 0.1, vmax + span * 0.1
+        if floor is not None:
+            lo_raw = max(lo_raw, floor)
         for step in steps:
             lo = math.floor(lo_raw / step) * step
             hi = math.ceil(hi_raw / step) * step       # span > 0 이라 hi_raw > lo_raw — hi 가 lo 와 같을 수 없다

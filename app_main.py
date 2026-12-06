@@ -2681,6 +2681,35 @@ def team_value_daily(rows: list[dict], start: datetime) -> list[tuple[date, int,
     return [(d, by_day[d][1], min(vals[d]), max(vals[d]), len(vals[d])) for d in sorted(by_day)]
 
 
+def team_value_spikes(vals: list[float]) -> set[int]:
+    """구단가치에서 앞뒤 날과 견주어 혼자 튀는 점의 번호(3.16.5). 양쪽 이웃보다 모두 낮고 작은 쪽의 (1−비율)배 밑이거나,
+    모두 높고 큰 쪽의 (1+비율)배 위인 점만 — "작은 이웃보다 비율 넘게 벗어나면" 은 튀는 점의 이웃까지 걸었다(12-06 실데이터).
+    양 끝 점은 이웃이 하나라 안 본다(마지막 날 진짜로 크게 바뀐 값을 숨기지 않게)."""
+    r = config.TEAM_VALUE_SPIKE_RATIO
+    out = set()
+    for i in range(1, len(vals) - 1):
+        a, v, b = vals[i - 1], vals[i], vals[i + 1]
+        if v < min(a, b) * (1 - r) or v > max(a, b) * (1 + r):
+            out.add(i)
+    return out
+
+
+def team_value_series(pts: list[tuple]) -> tuple[list[tuple], list[str] | None]:
+    """team_value_daily 의 점 → (그릴 점, 튀는 값이 있으면 점마다 말풍선 · 없으면 None).
+    튀는 점은 선·축·띠에서 빼고, 그 날짜를 덮는 가장 가까운 남은 점의 말풍선 끝에 붙인다(그래프가 값 None 을 못 받는다).
+    말풍선 앞부분은 tips 를 안 줄 때 그래프가 쓰는 글과 같게 만든다 — 축 글자는 그리기 쪽에서 채운다(fmt 자리)."""
+    spikes = team_value_spikes([t[1] for t in pts])
+    kept = [t for i, t in enumerate(pts) if i not in spikes]
+    if not spikes:
+        return kept, None
+    notes: dict[int, list[str]] = {}
+    for i in sorted(spikes):
+        d = pts[i][0]
+        k = min(range(len(kept)), key=lambda j: abs((kept[j][0] - d).days))
+        notes.setdefault(k, []).append(f"{d:%m/%d} 튀는 값 {won_text(pts[i][1])}(그리지 않음)")
+    return kept, [" · ".join(notes.get(j, [])) for j in range(len(kept))]
+
+
 def _step_decimals(step: float) -> int:
     """눈금 간격을 겹치지 않게 적을 소수 자리(최대 3) — 구단가치는 한 시즌 폭이 몇 억 안 되면 간격이 0.25억 같은 값이라
     정수로 적으면 "12,345억" 이 두 번 찍힌다(55 조각 ③ 리뷰)."""
@@ -5695,6 +5724,7 @@ class MainWindow(QMainWindow):
         row.addWidget(self.seg_team_value, 0, Qt.AlignmentFlag.AlignTop)
         tv.addLayout(row)
         self.team_value_chart = charts.AreaTrendChart()
+        self.team_value_chart.setMinimumHeight(config.TEAM_VALUE_CHART_MIN_H)
         tv.addWidget(self.team_value_chart)
         self.lb_team_value_band = self._note_label()
         self.lb_team_value_band.setText(BAND_NOTE)
@@ -17298,13 +17328,24 @@ class MainWindow(QMainWindow):
             self.team_value_chart.set_data([])
             self.lb_team_value_band.setVisible(False)
             return
+        pts, extra = team_value_series(pts)   # 튀는 값은 선·축·띠에서 빼고 말풍선에만(3.16.5)
         vals = [t[1] / 1e8 for t in pts]   # 억 단위 — 축 글자가 원 단위면 13자리
         band = [day_band(lo / 1e8, hi / 1e8, n) for _d, _v, lo, hi, n in pts]
-        axis = charts.Axis.fit(vals + [v for b in band if b for v in b], "{:,.0f}억", "구단가치")   # 띠까지(M6)
+        axis = charts.Axis.fit_grid(vals + [v for b in band if b for v in b], steps=config.TEAM_VALUE_GRID_STEPS,
+                                    max_cells=config.TEAM_VALUE_GRID_MAX_CELLS, fmt="{:,.0f}억", name="구단가치",
+                                    floor=0)   # 띠까지(M6) · 0 밑은 없다
         axis = replace(axis, fmt=f"{{:,.{_step_decimals(axis.ticks[1] - axis.ticks[0])}f}}억")
+        tips = None
+        if extra is not None:   # 그래프 기본 말풍선 글(AreaTrendChart 의 tip)에 튀는 값만 붙인다
+            tips = []
+            for (d, _v, _lo, _hi, _n), x, b, more in zip(pts, vals, band, extra):
+                tip = f"{d:%m/%d} · {axis.name} {axis.text(x)}"
+                if b is not None:
+                    tip += f" · 그날 {axis.text(b[0])}~{axis.text(b[1])}"
+                tips.append(f"{tip} · {more}" if more else tip)
         self.team_value_chart.set_data([(f"{t[0]:%m/%d}", x, None) for t, x in zip(pts, vals)],
                                        axis=axis, avg=False, x_dates=[t[0] for t in pts], band=band,
-                                       color=T.CHART_VALUE, headline=won_text(self._tv_points[-1][1]))
+                                       color=T.CHART_VALUE, headline=won_text(self._tv_points[-1][1]), tips=tips)
         self.lb_team_value_band.setVisible(any(band))
 
     @staticmethod

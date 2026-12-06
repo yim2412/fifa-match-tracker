@@ -10083,6 +10083,100 @@ def test_elo_axis_note_and_tip_3163():
     assert app_main.elo_reach_rows([m], by_pct=True) == [["2,000점", "진행률 5%(1일째)", "진행률 60% 이전(25일째 이전)", "—"]]
 
 
+def test_chart_tip_not_covered_by_parent_glossary_3165():
+    """마우스를 멈추면 날짜 말풍선이 부모 상자의 용어 말풍선에 덮였다(12-02 사용자) — 띠 안의 ToolTip 은 그래프가 받는다."""
+    from PySide6.QtCore import QPoint
+    from PySide6.QtGui import QHelpEvent
+    from PySide6.QtWidgets import QGroupBox, QToolTip, QVBoxLayout
+    box = QGroupBox("상자")
+    box.setToolTip("용어 설명")
+    lay = QVBoxLayout(box)
+    ch = charts.AreaTrendChart()
+    lay.addWidget(ch)
+    ch.set_data([("10/01", 50.0, 3), ("10/02", 60.0, 4)])
+    box.resize(500, 300)
+    box.show()
+    try:
+        QApplication.processEvents()
+        ch.grab()
+        area, text = ch._hits[0]
+
+        def tip_at(pt):
+            QToolTip.hideText()
+            QApplication.processEvents()
+            QApplication.sendEvent(ch, QHelpEvent(QEvent.Type.ToolTip, pt, ch.mapToGlobal(pt)))
+            return QToolTip.text()
+
+        assert text.startswith("10/01"), text
+        assert tip_at(area.center().toPoint()) == text, "띠 안에서 멈췄는데 날짜 말풍선이 아니다(부모 용어 말풍선이 덮었다)"
+        out = QPoint(1, 1)
+        assert not any(a.contains(QPointF(out)) for a, _t in ch._hits), "띠 밖 좌표가 띠 안이다 — 아래 단언이 비었다"
+        assert tip_at(out) == "용어 설명", "띠 밖인데 부모 상자의 용어 말풍선이 안 뜬다"
+    finally:
+        QToolTip.hideText()
+        box.hide()
+        box.deleteLater()
+
+
+def test_team_value_axis_floor_and_spikes_3165():
+    # 축 바닥 — 바닥이 없으면 0 밑으로 내려가는 값이어야 단언이 뜻이 있다
+    vals = [2.0, 50.0, 100.0]
+    kw = dict(steps=config.TEAM_VALUE_GRID_STEPS, max_cells=config.TEAM_VALUE_GRID_MAX_CELLS)
+    assert charts.Axis.fit_grid(vals, **kw).lo < 0, "바닥 없이도 0 밑이 아니다 — 아래 단언이 빈 검사"
+    ax = charts.Axis.fit_grid(vals, floor=0, **kw)
+    assert ax.lo == 0 and ax.hi >= 100 and len(ax.ticks) > 3, ax
+    assert charts.Axis.fit_grid([1000.0, 1500.0, 2000.0]) == charts.Axis.fit_grid([1000.0, 1500.0, 2000.0], floor=None)
+    ax = charts.Axis.fit_grid([150.0, 160.0, 170.0], floor=0, **kw)
+    assert ax.lo > 0 and len(ax.ticks) > 3, ax
+    ax = charts.Axis.fit_grid([50.1, 50.4, 50.7], floor=0, **kw)
+    assert len(ax.ticks) > 3, f"1억 안쪽 폭인데 눈금이 {ax.ticks}"
+    # 튀는 값 — 12-06 실데이터 꼴(79.7 → 3.4 → 18.4 → 75.2)에서 3.4 하나만
+    assert app_main.team_value_spikes([157.2, 79.7, 3.4, 18.4, 75.2, 125.1]) == {2}
+    assert app_main.team_value_spikes([150, 160, 400, 170]) == {2}, "위로 튀는 값을 못 잡았다"
+    assert app_main.team_value_spikes([63.3, 49.3, 83.4]) == set(), "사이 값이 아닌데 덜 튄 점을 잡았다"
+    assert app_main.team_value_spikes([100, 50, 100]) == set(), "작은 쪽의 정확히 절반은 튀는 값이 아니다(경계)"
+    assert app_main.team_value_spikes([100, 150, 100]) == set(), "큰 쪽의 정확히 1.5배는 튀는 값이 아니다(경계)"
+    assert app_main.team_value_spikes([100, 160]) == set() and app_main.team_value_spikes([3, 160, 170]) == set(), "끝 점을 거렀다"
+
+
+def test_team_value_chart_draws_without_spike_3165():
+    ch = _win.team_value_chart
+    assert ch.minimumHeight() == config.TEAM_VALUE_CHART_MIN_H > charts.AreaTrendChart.BASE_MIN_H, ch.minimumHeight()
+    keep = (list(getattr(_win, "_tv_points", [])), _win._ouid)
+    d0 = date(2026, 11, 22)
+    eok = [150, 160, 3, 170]
+    pts = [(d0 + timedelta(days=i), int(v * 1e8), int(v * 1e8), int(v * 1e8), 1) for i, v in enumerate(eok)]
+    try:
+        _win._tv_points = pts
+        _win.zoom_team_value.set_labels([f"{t[0]:%m/%d}" for t in pts], _win._ouid)
+        _win._draw_team_value_chart()
+        ch.resize(600, config.TEAM_VALUE_CHART_MIN_H)
+        ch.grab()
+        assert [p[1] for p in ch._points] == [150, 160, 170], ch._points
+        assert ch._axis.lo > 100, f"튀는 값이 축에 들어갔다 {ch._axis}"
+        tips = [t for _a, t in ch._hits]
+        assert sum("튀는 값" in t for t in tips) == 1, tips
+        assert any("11/24 튀는 값 3억" in t for t in tips), tips
+        # 튀는 값이 없으면 그래프 기본 말풍선 그대로(tips 안 줌) — 위 tips 의 앞부분이 이것과 같아야 한다
+        plain = [t for t in tips if "튀는 값" not in t]
+        _win._tv_points = [p for i, p in enumerate(pts) if i != 2]
+        _win.zoom_team_value.set_labels([f"{t[0]:%m/%d}" for t in _win._tv_points], _win._ouid)
+        _win._draw_team_value_chart()
+        ch.grab()
+        assert ch._tips is None
+        assert plain == [t for _a, t in ch._hits if not t.startswith("11/23")], (plain, ch._hits)
+        # 실제 그래프도 0 밑으로 안 내려간다(바닥 배선 — 축 함수만 재면 그리기 쪽 floor 를 끊어도 초록)
+        _win._tv_points = [(d0 + timedelta(days=i), int(v * 1e8), int(v * 1e8), int(v * 1e8), 1)
+                           for i, v in enumerate([2, 50, 100])]
+        _win.zoom_team_value.set_labels([f"{t[0]:%m/%d}" for t in _win._tv_points], _win._ouid)
+        _win._draw_team_value_chart()
+        assert ch._axis.lo == 0, ch._axis
+    finally:
+        _win._tv_points = keep[0]
+        _win.zoom_team_value.set_labels([f"{t[0]:%m/%d}" for t in keep[0]], keep[1])
+        _win._draw_team_value_chart()
+
+
 def test_elo_empty_states_by_cause():
     keep = (dict(_win._elo), config.WEB_DATA, config.RANK_COLLECT)
     one = _elo_rows([(datetime.now().isoformat(timespec="seconds"), 3000.0, 5000, "search")])
