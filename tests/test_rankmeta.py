@@ -494,6 +494,131 @@ def test_winrate_to_elo_step_values_and_edges_107():
     using(body)
 
 
+# ── 135 하루 승률 기대 대비 ─────────────────────────────────────────────
+
+class _Patch:
+    """config 값을 잠깐 바꾼다 — 손으로 셀 수 있게 칸 하한·인원 하한을 낮춘다."""
+
+    def __init__(self, **kw):
+        self.kw, self.old = kw, {}
+
+    def __enter__(self):
+        for k, v in self.kw.items():
+            self.old[k] = getattr(config, k)
+            setattr(config, k, v)
+        M.clear_cache()
+
+    def __exit__(self, *_):
+        for k, v in self.old.items():
+            setattr(config, k, v)
+        M.clear_cache()
+
+
+def _gap_world(db, snaps=4):
+    """사람 아홉 · 짝 셋(S1→S2 · S2→S3 · S3→S4). 칸 폭 200 · 칸 하한 2 · 인원 하한 2 로 손으로 센다.
+    짝 1: 칸 15(3,000점대) p1·p2·p3 → 판당 30/40 = 0.75 · 칸 20 p4·p5 → 20/20 = 1.0 ·
+          칸 21 p6 혼자(p9 는 같은 칸이지만 판 0 이라 안 센다) → 가장 가까운 칸 20 값 1.0.
+    짝 2: 칸 15 p7·p8 → 0/20 = 0 · p7 은 팀컬러를 A → B 로 바꿈(이 짝에서만 팀컬러 표에서 빠짐).
+    짝 3: 칸 15 p7·p8 → 50/20 = 2.5."""
+    # sn: (순위, 팀컬러 [S1..S4], 포메이션, 점수 [S1..S4], 승 [S1..S4], 패 [S1..S4])
+    P = {1: (7, "AAAA", "4-1-2-3", (3000, 3040, 3040, 3040), (0, 7, 7, 7), (0, 3, 3, 3)),
+         2: (6, "AAAA", "4-2-3-1", (3100, 3110, 3110, 3110), (0, 5, 5, 5), (0, 5, 5, 5)),
+         3: (5, "BBBB", "4-2-3-1", (3150, 3130, 3130, 3130), (0, 8, 8, 8), (0, 12, 12, 12)),
+         4: (4, "AAAA", "4-2-3-1", (4000, 3990, 3990, 3990), (0, 4, 4, 4), (0, 6, 6, 6)),
+         5: (3, "BBBB", "4-2-3-1", (4100, 4130, 4130, 4130), (0, 7, 7, 7), (0, 3, 3, 3)),
+         6: (1, "BBBB", "4-2-3-1", (4250, 4300, 4300, 4300), (0, 8, 8, 8), (0, 2, 2, 2)),
+         7: (9, "AABB", "4-2-3-1", (3000, 3000, 3010, 3030), (0, 0, 6, 12), (0, 0, 4, 8)),
+         8: (8, "AAAA", "4-2-3-1", (3050, 3050, 3040, 3070), (0, 0, 4, 11), (0, 0, 6, 9)),
+         9: (2, "AAAA", "4-2-3-1", (4300, 4300, 4300, 4300), (0, 0, 0, 0), (0, 0, 0, 0)),
+         # 승이 줄었다(넥슨 보정) — 어디에도 안 들어간다. 넣으면 칸 20 기대와 B 가 바뀐다
+         10: (10, "BBBB", "4-2-3-1", (4050, 4550, 4550, 4550), (10, 5, 5, 5), (0, 10, 10, 10))}
+    for i in range(snaps):
+        db.snap(T0 + timedelta(hours=24 * i), [
+            person(sn, rk, color=cs[i], form=f, elo=float(es[i]), w=ws[i], l=ls[i])
+            for sn, (rk, cs, f, es, ws, ls) in P.items()])
+
+
+def _cluster_se(per):
+    """사람 단위로 묶은 비율 추정의 표준오차(100판당) — 테스트가 따로 센다."""
+    rs, gs = sum(r for r, _ in per), sum(g for _, g in per)
+    v = rs / gs
+    n = len(per)
+    return math.sqrt(n / (n - 1) * sum((r - v * g) ** 2 for r, g in per) / (gs * gs)) * 100
+
+
+def test_expected_gap_by_hand_135():
+    def body(db):
+        _gap_world(db)
+        with _Patch(DX_MIN_CELL=2, META_MIN_USERS=2):
+            r = M.expected_gap(db.conn)
+            assert r.ready and r.pairs == 3 and r.users == 8, (r.pairs, r.users)   # p9 는 판이 없어 안 센다
+            tc = r.tables["team_color"]
+            # A: p1 +32.5 · p2 +2.5 · p4 −20 (짝 1) · p8 −10(짝 2) +5(짝 3). p7 의 짝 2 는 팀컬러를 바꿔 빠진다
+            a = tc["A"]
+            assert a.users == 4 and a.games == 50, a
+            assert abs(a.value - 10 / 50 * 100) < 1e-9, a.value
+            per_a = [(32.5, 10), (2.5, 10), (-20, 10), (-5, 20)]
+            assert abs(a.se - _cluster_se(per_a)) < 1e-9, (a.se, _cluster_se(per_a))
+            # 날마다 따로 센 표준오차와는 다르다(묶음이 실제로 돈다)
+            assert abs(a.se - _cluster_se([(32.5, 10), (2.5, 10), (-20, 10), (-10, 10), (5, 10)])) > 1e-3
+            assert not a.sig
+            # B: p3 −35 · p5 +20 · p6 +40(칸 21 은 혼자라 칸 20 값) · p7 −5(짝 3)
+            b = tc["B"]
+            assert b.users == 4 and b.games == 50 and abs(b.value - 20 / 50 * 100) < 1e-9, b
+            fm = r.tables["formation"]
+            assert fm["4-1-2-3"].value is None and fm["4-1-2-3"].users == 1   # 인원 하한 밑이면 비움
+            assert fm["4-2-3-1"].users == 7 and fm["4-2-3-1"].value is not None
+            # 순위 구간은 사람만 거른다 — 기대는 그대로 1만 명 전체(E5). 구간 안에서 기대를 내면 B 가 0 이 된다
+            t = M.expected_gap(db.conn, top=3)
+            assert set(t.tables["team_color"]) == {"B"} and t.users == 2
+            assert abs(t.tables["team_color"]["B"].value - 60 / 20 * 100) < 1e-9, t.tables["team_color"]["B"]
+    using(body)
+
+
+def test_expected_gap_formation_keys_match_day_table_135():
+    def body(db):
+        _gap_world(db)
+        with _Patch(DX_MIN_CELL=2, META_MIN_USERS=2):
+            for how in ("raw", "back", "front", "minor"):
+                eg = M.expected_gap(db.conn, 10000, how)
+                day = M.day_winrate(db.conn, 10000, how)
+                assert set(eg.tables["formation"]) == {x.key for x in day.tables["formation"]}, how
+            assert set(M.expected_gap(db.conn, 10000, "back").tables["formation"]) == {"4백"}
+            assert set(M.expected_gap(db.conn, 10000, "minor").tables["formation"]) == {M.MINOR_LABEL}
+    using(body)
+
+
+def test_expected_gap_collecting_135():
+    def body(db):
+        _gap_world(db, snaps=3)                                         # 짝 2 < PREDICT_MIN_PAIRS
+        r = M.expected_gap(db.conn)
+        assert not r.ready and r.pairs == 2 and r.tables == {}
+    using(body)
+
+
+def test_expected_gap_cell_rules_135():
+    """칸 하한 · 가까운 칸 · 판 0 · 앞 점수 — 기대 값을 직접 본다."""
+    sums = {15: [30.0, 40, 3], 20: [20.0, 20, 2], 21: [50.0, 10, 1]}
+    with _Patch(DX_MIN_CELL=2):
+        e = M._cell_expect(sums)
+        assert e == {15: 0.75, 20: 1.0, 21: 1.0}, e                     # 21 은 가장 가까운 20
+        e = M._cell_expect({15: [30.0, 40, 3], 17: [10.0, 10, 3], 16: [5.0, 5, 1]})
+        assert e[16] == 0.75, e                                         # 같은 거리면 아래 칸
+    with _Patch(DX_MIN_CELL=5):
+        e = M._cell_expect(sums)                                        # 넘는 칸이 없으면 짝 전체 값
+        assert all(abs(v - 100 / 70) < 1e-12 for v in e.values()), e
+
+    def body(db):
+        _gap_world(db)
+        with _Patch(DX_MIN_CELL=2, META_MIN_USERS=2):
+            gp = M._gap_people(db.conn)
+            res = {(sn, round(r, 6)) for sn, _rk, _ca, _cb, _fa, _fb, _g, r in gp.recs}
+            # p6 은 칸 20 값으로 +40 · p4 는 앞 점수 4,000(칸 20)이라 −20(뒤 점수 3,990 이면 칸 19)
+            assert (6, 40.0) in res and (4, -20.0) in res, res
+            assert all(sn != 9 for sn, *_ in gp.recs)                    # 판 0 은 빠진다
+    using(body)
+
+
 def test_my_day_rate():
     from models import MatchSummary
 
@@ -672,6 +797,7 @@ def test_budget_first_call_cpu():
                              ("value_bins", lambda: M.value_bins(conn)),
                              ("tier_means", lambda: M.tier_means(conn, 10000)),
                              ("winrate_to_elo", lambda: M.winrate_to_elo(conn, 10000)),
+                             ("expected_gap", lambda: M.expected_gap(conn, 10000)),   # 135 — 짝 전부의 사람별 잔차를 처음부터
                              ("weekly", lambda: M.weekly(conn, 5, 3)),
                              ("rank_moves", lambda: M.rank_moves(conn, 5)),
                              ("ranked_nicknames", lambda: M.ranked_nicknames(conn)),
@@ -717,7 +843,7 @@ def test_rankmeta_behind_core_api():
     import core_api
     for name in ("day_winrate", "value_score", "team_color_board", "tc_detail", "tc_top_owners", "value_bins", "tier_means", "formation_group", "group_meta", "is_champ",
                  "winrate_to_elo", "weekly", "rank_moves", "find_sn", "ranked_nicknames", "season_end_estimate",
-                 "champ_games", "rank_cut", "last_raw_id"):
+                 "champ_games", "rank_cut", "last_raw_id", "expected_gap"):
         assert hasattr(core_api, name) and name in core_api.__all__, name
 
 

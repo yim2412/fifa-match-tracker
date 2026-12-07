@@ -21,7 +21,7 @@
 이웃 쌍 `latest_pair`(원본 남은 마지막 둘 · ≤ `RANK_CONT_MAX_H`) · **N10 하루 걸음만 `predict._gap_ok`(수집 시각)** · 음수 차 뺌 ·
 하루 승률·승률→점수는 **앞 스냅숏 순위**로 구간 · 랭커 승률 승÷(승+패). 함수: `day_winrate`(B2) · `value_score`(134 가성비 — 구단가치 칸(`B4_EDGES`) 평균 점수 대비 잔차의 팀컬러 평균 ·
 `B3_MIN_USERS` 미만이면 없음 · ± 95% 폭이 0을 품으면 흐림 · 구간 챔스 비율 `champ_all`) · `team_color_board`(67 R1 — B3·B2 를 팀컬러 하나로 묶기만) · `value_bins`(B4) · `tier_means`(B6) · `formation_group`/`group_meta`(N6 — B1 은 화면이 묶는다) ·
-`winrate_to_elo`/`winrate_peers`/`my_day_rate`(N10) · `weekly`(N13) ·
+`winrate_to_elo`/`winrate_peers`/`my_day_rate`(N10) · `expected_gap`(135 — 하루 승률 표의 기대 대비 열 · 최근 14일 짝을 합침) · `weekly`(N13) ·
 `rank_moves`/`judge`(N8·N9 — 판정 순서는 `judge` 한 곳) · `find_sn` · `ranked_nicknames`(N7 — DISTINCT 대신 파이썬 집합).
 결과는 (DB 파일, 지금 시즌 스냅숏, 원본 목록, 인자) 키로 캐시(`clear_cache` — 테스트).
 1만 행 × 14스냅숏 첫 계산이 전부 CPU 0.3초 안이라 작업 스레드 없이 화면 스레드에서 읽는다(`test_rankmeta` 예산). 챔스 판정은 `rankcollect.is_champ` 한 곳.
@@ -735,6 +735,144 @@ def _winrate_to_elo(conn, top) -> WinrateElo:
             t = -b0.median / (b1.median - b0.median)
             out.breakeven = b0.x + t * (b1.x - b0.x)
             break
+    return out
+
+
+# ── 135 하루 승률 기대 대비 ─────────────────────────────────────────────────
+
+@dataclass
+class GapPeople:
+    pairs: int = 0                     # 쓴 하루 짝(winrate_to_elo 와 같은 판정 predict._gap_ok)
+    recs: list = field(default_factory=list)   # (sn, 앞 순위, 앞 팀컬러, 뒤 팀컬러, 앞 포메이션, 뒤 포메이션, 판, 잔차)
+
+
+@dataclass
+class GapRow:
+    users: int                         # 서로 다른 사람
+    games: int
+    value: float | None                # 100판당 (실제 − 기대) 점수 · users < META_MIN_USERS 면 None
+    se: float | None                   # 같은 단위 표준오차(사람 단위로 묶음)
+    sig: bool                          # |value| > 1.96 × se — 거짓이면 화면이 그 칸만 흐린다
+
+
+@dataclass
+class ExpectedGap:
+    pairs: int = 0
+    users: int = 0                     # 구간 안 서로 다른 사람(짝을 모두 합친 것)
+    tables: dict = field(default_factory=dict)   # kind → {열쇠: GapRow}
+
+    @property
+    def ready(self) -> bool:
+        return self.pairs >= config.PREDICT_MIN_PAIRS
+
+
+def _cell_expect(sums: dict[int, list]) -> dict[int, float]:
+    """칸 → 판당 기대. 사람이 DX_MIN_CELL 밑인 칸은 그 수를 넘는 가장 가까운 칸 값(같은 거리면 아래 칸) ·
+    그런 칸이 없으면 짝 전체 값(R5 — 전체 값으로 돌아가면 꼭대기 칸 기대가 부푼다)."""
+    ok = sorted(c for c, s in sums.items() if s[2] >= config.DX_MIN_CELL)
+    dsum, gsum = sum(s[0] for s in sums.values()), sum(s[1] for s in sums.values())
+    whole = dsum / gsum if gsum else 0.0
+    out = {}
+    for c in sums:
+        src = min(ok, key=lambda k: (abs(k - c), k)) if ok else None
+        out[c] = whole if src is None else sums[src][0] / sums[src][1]
+    return out
+
+
+def _gap_people(conn) -> GapPeople:
+    """짝마다 사람별 잔차(실제 점수 차 − 판 × 같은 칸 기대) — top·how 와 무관해 한 번만 센다(R9).
+    칸은 **앞 스냅숏 점수**로 가르고(E3) 기대는 1만 명 전체로 낸다(E5). 판 0 인 사람은 칸에도 잔차에도 안 넣는다(R4)."""
+    return _cached("gap_people", conn, (), lambda: _make_gap_people(conn))
+
+
+def _make_gap_people(conn) -> GapPeople:
+    out = GapPeople()
+    raw = _season_raw(conn)
+    w = config.DX_BAND_W
+    for a, b in zip(raw, raw[1:]):
+        if not predict._gap_ok(a["taken_at"], b["taken_at"]):
+            continue
+        out.pairs += 1
+        # 음수 차·판 0 거르기와 칸 번호는 SQLite 안에서 — 파이썬에서 하던 첫 판은 지어낸 1만 명 × 14 예산 테스트에서
+        # 0.31초로 상한 0.3초에 붙었다(12-07 · 옮긴 뒤 0.22초)
+        rows = conn.execute(
+            "SELECT sn, rk, CAST(e0 / ? AS INTEGER), d, dw + dd + dl, ca, cb, fa, fb FROM ("
+            "SELECT a.profile_sn sn, a.rank rk, a.elo e0, b.elo - a.elo d, "
+            "IFNULL(b.win, 0) - IFNULL(a.win, 0) dw, IFNULL(b.draw, 0) - IFNULL(a.draw, 0) dd, "
+            "IFNULL(b.lose, 0) - IFNULL(a.lose, 0) dl, "
+            "IFNULL(a.team_color, '') ca, IFNULL(b.team_color, '') cb, a.formation fa, b.formation fb "
+            "FROM snapshot_rows a JOIN snapshot_rows b ON b.snapshot_id = ? AND b.profile_sn = a.profile_sn "
+            "WHERE a.snapshot_id = ? AND a.elo IS NOT NULL AND b.elo IS NOT NULL) "
+            "WHERE dw >= 0 AND dd >= 0 AND dl >= 0 AND dw + dd + dl > 0",
+            (w, b["id"], a["id"])).fetchall()
+        sums: dict[int, list] = {}
+        for _sn, _rk, c, d, g, _ca, _cb, _fa, _fb in rows:
+            s = sums.get(c)
+            if s is None:
+                s = sums[c] = [0.0, 0, 0]
+            s[0] += d
+            s[1] += g
+            s[2] += 1
+        exp = _cell_expect(sums)
+        out.recs.extend((sn, rk, ca, cb, fa, fb, g, d - g * exp[c]) for sn, rk, c, d, g, ca, cb, fa, fb in rows)
+    return out
+
+
+def expected_gap(conn: sqlite3.Connection, top: int = 10000, how: str = "raw") -> ExpectedGap:
+    """[하루 승률] 의 "기대 대비" 열(135) — 원본이 남은 짝(최근 14일)을 합친 팀컬러·포메이션별 100판당 (실제 − 기대) 점수.
+    순위 구간은 앞 스냅숏 순위로 사람만 거르고, 포메이션 열쇠는 `_day_winrate` 와 같은 `formation_group(…, how, minor)`.
+    그 짝에서 팀컬러·포메이션을 바꾼 사람은 그 짝에서만 뺀다. 규칙 표는 ROADMAP "## 135"."""
+    return _cached("expected_gap", conn, (top, how), lambda: _expected_gap(conn, top, how))
+
+
+def _expected_gap(conn, top, how) -> ExpectedGap:
+    gp = _gap_people(conn)
+    out = ExpectedGap(pairs=gp.pairs)
+    if not out.ready:
+        return out
+    minor = minor_formations(conn) if how == "minor" else frozenset()
+    fg: dict = {}
+
+    def form(t):
+        k = fg.get(t)
+        if k is None:
+            k = fg[t] = formation_group(t, how, minor)
+        return k
+
+    acc: dict[str, dict[str, dict[int, list]]] = {"team_color": {}, "formation": {}}
+    tc, fm = acc["team_color"], acc["formation"]
+    people = set()
+    for sn, rank, ca, cb, fa, fb, g, r in gp.recs:
+        if rank > top:
+            continue
+        people.add(sn)
+        for to, ka, kb in ((tc, ca, cb), (fm, form(fa), form(fb))):
+            if ka != kb:
+                continue
+            per = to.get(ka)
+            if per is None:
+                per = to[ka] = {}
+            p = per.get(sn)
+            if p is None:
+                per[sn] = [r, g]
+            else:
+                p[0] += r
+                p[1] += g
+    out.users = len(people)
+    for kind, keys in acc.items():
+        table = {}
+        for key, per in keys.items():
+            n = len(per)
+            rs, gs = sum(p[0] for p in per.values()), sum(p[1] for p in per.values())
+            if n < config.META_MIN_USERS or not gs:
+                table[key] = GapRow(n, gs, None, None, False)
+                continue
+            v = rs / gs
+            # 비율 추정의 사람 단위 묶음 분산(선형화) — 같은 사람이 여러 날 들어가 날마다 독립이 아니다(E7 · R13)
+            var = n / (n - 1) * sum((p[0] - v * p[1]) ** 2 for p in per.values()) / (gs * gs)
+            se = math.sqrt(var)
+            table[key] = GapRow(n, gs, v * 100, se * 100, abs(v) > 1.96 * se)
+        out.tables[kind] = table
     return out
 
 

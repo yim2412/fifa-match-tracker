@@ -64,8 +64,8 @@ from predict import (Prediction, SeasonEnd, describe as describe_prediction, pre
 from rankcollect import (EloHist, MetaTrend, RankTrend, data_time, elo_hist_series, elo_marker, meta_status,
                          is_champ, meta_trend, rank_trend_series)
 from rankmeta import (
-    FORMATION_HOWS, DayWinrate, Peers, RankMoves, TierMeans, ValueBins, ValueScore, Weekly, WinrateElo, blank_label,
-    day_winrate, emblems_by_name, find_sn, formation_group, group_meta, latest_pair, my_day_rate, pair_text, rank_moves,
+    FORMATION_HOWS, DayWinrate, ExpectedGap, GapRow, Peers, RankMoves, TierMeans, ValueBins, ValueScore, Weekly,
+    WinrateElo, blank_label, day_winrate, emblems_by_name, expected_gap, find_sn, formation_group, group_meta, latest_pair, my_day_rate, pair_text, rank_moves,
     ranked_nicknames, tier_means, value_bins, value_score, weekly, winrate_peers, winrate_to_elo,
     OppBand, OppRank, opp_rank_rows, opp_rank_table, opp_rank_label,
     OppScore, bin_of_value, opp_scores,
@@ -174,6 +174,7 @@ __all__ = [
     "WinrateElo", "blank_label", "day_winrate", "emblems_by_name", "find_sn", "formation_group", "group_meta", "latest_pair",
     "my_day_rate", "pair_text", "rank_moves", "ranked_nicknames", "tier_means", "value_bins", "value_score", "weekly",
     "winrate_peers", "winrate_to_elo",
+    "ExpectedGap", "GapRow", "expected_gap",   # 135 하루 승률 기대 대비
     "TcBoard", "TcBoardRow", "team_color_board",   # 67 R1 팀컬러 목록
     "TcDetail", "TcOwner", "tc_detail", "tc_top_owners",   # 67 R2 팀컬러 상세 창
     "ChampGames", "champ_games", "rank_cut", "last_raw_id",   # 67 R5 달성 판수 · R4·R8 20위 컷
@@ -290,7 +291,7 @@ FILTER_PLAN: dict[str, tuple[str, tuple[str, ...]]] = {
         "season_spans", "stored_spans", "elo_pace", "elo_pace_span", "elo_pace_summary", "elo_milestones", "elo_progress_pairs", "share_pct", "classify_route", "describe_prediction", "predict_for", "reward_brackets",
         "season_end_estimate", "judge_predict_row", "predict_final_results", "ranker_pick_summary", "trait_usage",
         "my_team_color", "recommend", "recommend_candidates", "rank_trend_series", "meta_trend", "elo_hist_series",
-        "elo_marker", "data_time", "meta_status", "is_champ", "blank_label", "day_winrate", "emblems_by_name",
+        "elo_marker", "data_time", "meta_status", "is_champ", "blank_label", "day_winrate", "expected_gap", "emblems_by_name",
         "find_sn", "formation_group", "group_meta", "latest_pair", "pair_text", "rank_moves", "ranked_nicknames",
         "tier_means", "value_bins", "value_score", "weekly", "winrate_peers", "winrate_to_elo", "team_color_board",
         "tc_detail", "tc_top_owners", "champ_games", "rank_cut", "last_raw_id", "late_rise", "meta_avg_elo", "similar_rankers", "snapshot_formation", "step_table", "step_reached", "my_emblem", "tactic_target", "opp_rank_rows", "opp_rank_label",

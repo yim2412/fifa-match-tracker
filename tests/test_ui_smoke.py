@@ -13870,6 +13870,86 @@ def test_rank_meta_tabs_draw_and_fit():
     _win._go_page("대시보드")
 
 
+def test_day_wr_expected_gap_column_135():
+    """135 — [하루 승률] 두 표의 "기대 대비" 열: 글자 · 정렬 값 · 칸만 흐림(줄 흐림이 덮지 않음) · 머리 글 · 모으는 중."""
+    import core_api
+    import rankmeta
+    from types import SimpleNamespace as NS
+    from widgets import delta_color
+    col = app_main.MainWindow.DAYWR_GAP_COL
+    with _MetaEnv() as env:
+        env.write(collect=1)
+        _meta_db_moving(days=4)                        # 짝 3
+        _win._go_page("메타 분석", "하루 승률")
+        keep = config.PREDICT_MIN_PAIRS
+        config.PREDICT_MIN_PAIRS = 4                   # 짝 3 < 4 → 모으는 중
+        try:
+            rankmeta.clear_cache()
+            _win._invalidate("daywr")
+            assert _win.day_wr.ready and not _win.day_gap.ready, _win.day_gap
+            assert "기대 대비는 모으는 중(3/4일)" in _win.daywr_titles["team_color"].text(), _win.daywr_titles["team_color"].text()
+            t = _win.daywr_tables["team_color"]
+            assert t.rowCount() == 6 and all(t.item(i, col).text() == app_main.NA for i in range(t.rowCount()))
+        finally:
+            config.PREDICT_MIN_PAIRS = keep
+            rankmeta.clear_cache()
+        _win._invalidate("daywr")
+        g = _win.day_gap
+        assert g.ready and g.pairs == 3, g
+        assert t.horizontalHeaderItem(col).text() == "기대 대비"
+        assert t.horizontalHeaderItem(col).toolTip() == app_main.glossary.tip("expected_gap")
+        assert f"기대 대비는 최근 3일 · 서로 다른 사람 {g.users:,}명" in _win.daywr_titles["formation"].text()
+        # 실제 계산에서 나온 줄 — 글자와 정렬 값이 core 값 그대로
+        names = {_win.day_wr.tables["team_color"][i].key for i in range(t.rowCount())}
+        seen = 0
+        for i in range(t.rowCount()):
+            key = next(r.key for r in _win.day_wr.tables["team_color"] if t.item(i, 0).text().endswith(r.key))
+            v = g.tables["team_color"][key]
+            assert t.item(i, col).text() == f"100판당 {v.value:+.0f}점", (t.item(i, col).text(), v)
+            seen += 1
+        assert seen == len(names) == 6
+        # 지어낸 값으로 칸 흐림·색·정렬을 잰다 — 하루 줄은 대부분 흐림(no_diff)이라 유의한 칸이 줄 흐림에 덮이면 안 된다(R3)
+        rows = _win.day_wr.tables["team_color"]
+        dimmed = [r.key for r in rows if r.thin or r.no_diff]
+        assert dimmed, "픽스처에 흐린 하루 줄이 없다 — R3 단언이 비었다"
+        fake = {rows[0].key: core_api.GapRow(50, 900, 34.0, 5.0, True),
+                rows[1].key: core_api.GapRow(50, 900, -41.0, 5.0, True),
+                rows[2].key: core_api.GapRow(50, 900, 3.0, 9.0, False),
+                rows[3].key: core_api.GapRow(2, 90, None, None, False)}
+        dim_key = next((k for k in dimmed if k in (rows[0].key, rows[1].key)), None)
+        real = core_api.expected_gap
+        core_api.expected_gap = lambda c, top, how: NS(ready=True, pairs=14, users=777,
+                                                       tables={"team_color": fake, "formation": {}})
+        try:
+            _win._invalidate("daywr")
+            assert "최근 14일 · 서로 다른 사람 777명" in _win.daywr_titles["team_color"].text()
+            got = {}
+            for i in range(t.rowCount()):
+                key = next(r.key for r in rows if t.item(i, 0).text().endswith(r.key))
+                got[key] = t.item(i, col)
+            assert got[rows[0].key].text() == "100판당 +34점" and got[rows[1].key].text() == "100판당 -41점"
+            assert got[rows[0].key].foreground().color().name() == QColor(delta_color(34.0)).name()
+            assert got[rows[1].key].foreground().color().name() == QColor(delta_color(-41.0)).name()
+            assert got[rows[2].key].foreground().color().name() == QColor(T.TEXT_DIM).name()   # 유의하지 않으면 그 칸만 흐림
+            assert got[rows[3].key].text() == app_main.NA and got[rows[4].key].text() == app_main.NA
+            assert "±10점(95%)" in got[rows[0].key].toolTip() and "50명" in got[rows[0].key].toolTip()
+            assert dim_key is not None, "픽스처 앞 두 줄이 흐리지 않다 — R3 단언이 비었다"
+            if dim_key is not None:                       # 줄은 흐려도 유의한 기대 대비 칸은 색이 남는다
+                i = next(i for i in range(t.rowCount()) if t.item(i, 0).text().endswith(dim_key))
+                assert t.item(i, 1).foreground().color().name() == QColor(T.TEXT_DIM).name()
+                assert t.item(i, col).foreground().color().name() != QColor(T.TEXT_DIM).name()
+            # 내림차순이면 값 없는 줄이 맨 아래(−1e9 · 0 이면 −41 위에 섞인다 · R10)
+            t.sortItems(col, Qt.SortOrder.DescendingOrder)
+            order = [t.item(i, col).text() for i in range(t.rowCount())]
+            assert order[:3] == ["100판당 +34점", "100판당 +3점", "100판당 -41점"], order
+            assert all(x == app_main.NA for x in order[3:]), order
+            t.sortItems(0, Qt.SortOrder.AscendingOrder)
+        finally:
+            core_api.expected_gap = real
+            rankmeta.clear_cache()
+            _win._invalidate("daywr")
+
+
 def test_rank_views_invalidate_on_four_paths():
     """rank.db 가 바뀌는 길 넷이 같은 키 묶음(RANK_VIEW_KEYS)을 무효화 — 정리는 바뀐 게 있을 때만."""
     from types import SimpleNamespace

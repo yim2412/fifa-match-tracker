@@ -11004,9 +11004,12 @@ class MainWindow(QMainWindow):
         return cb
 
     @staticmethod
-    def _dim_rows(table: QTableWidget, rows: list[int]) -> None:
+    def _dim_rows(table: QTableWidget, rows: list[int], skip: tuple = ()) -> None:
+        """줄 흐림 — skip 열은 건드리지 않는다(135 기대 대비는 칸마다 따로 흐린다 · 하루 no_diff 가 유의한 값까지 흐리지 않게)."""
         for i in rows:
             for c in range(table.columnCount()):
+                if c in skip:
+                    continue
                 it = table.item(i, c)
                 if it is not None:
                     it.setForeground(QColor(T.TEXT_DIM))
@@ -11274,7 +11277,8 @@ class MainWindow(QMainWindow):
         self.trait_slots.set_rows(cards)
 
     # [메타 분석 › 하루 승률] B2
-    DAYWR_COLUMNS = ["이름", "인원", "승·무·패", "승률", "95% 구간", "전체 대비"]
+    DAYWR_COLUMNS = ["이름", "인원", "승·무·패", "승률", "95% 구간", "전체 대비", "기대 대비"]
+    DAYWR_GAP_COL = 6   # 135 — 최근 짝을 합친 100판당 기대 대비(core.expected_gap) · 기간·인원은 표 제목에
 
     def _build_day_wr_tab(self) -> QWidget:
         w = QWidget()
@@ -11297,6 +11301,7 @@ class MainWindow(QMainWindow):
             self.daywr_tables[kind], self.daywr_titles[kind] = table, title
         v.addWidget(self.daywr_pair, 1)
         self.day_wr: core.DayWinrate | None = None   # 테스트가 본다
+        self.day_gap: core.ExpectedGap | None = None   # 135 — 테스트가 본다
         return w
 
     def _render_day_wr(self) -> None:
@@ -11311,25 +11316,48 @@ class MainWindow(QMainWindow):
                 self._fill(t, [])
             return
         self._set_status(self.lb_daywr_note)
+        gap = self._rank_read(lambda c: core.expected_gap(c, top, how))
+        self.day_gap = gap
+        if gap is None:
+            gap_head = ""
+        elif gap.ready:
+            gap_head = f" · 기대 대비는 최근 {gap.pairs}일 · 서로 다른 사람 {gap.users:,}명"
+        else:
+            gap_head = f" · 기대 대비는 모으는 중({gap.pairs}/{config.PREDICT_MIN_PAIRS}일)"
         keep = self._tc_keep()
+        col = self.DAYWR_GAP_COL
         for kind, table in self.daywr_tables.items():
             rows = res.tables.get(kind) or []
             if kind == "team_color" and keep is not None:
                 rows = [r for r in rows if keep(r.key)]
+            gaps = gap.tables.get(kind, {}) if gap is not None and gap.ready else {}
+            cells = [gaps.get(r.key) for r in rows]
             base = f" · 이 구간 {res.rate:.1f}%" if res.rate is not None else ""
-            self.daywr_titles[kind].setText(f"{'팀컬러' if kind == 'team_color' else '포메이션'}{base}")
+            self.daywr_titles[kind].setText(f"{'팀컬러' if kind == 'team_color' else '포메이션'}{base}{gap_head}")
             how_ = how if kind == "formation" else "raw"
             self._fill(table, [[self._name_cell(kind, r.key or core.blank_label(kind, how_)), (f"{r.users:,}", r.users),
                                 (f"{r.win:,}·{r.draw:,}·{r.lose:,}", r.games),
                                 (NA if r.rate is None else f"{r.rate:.1f}%", r.rate if r.rate is not None else -1),
                                 NA if r.lo is None else f"{r.lo:.1f}~{r.hi:.1f}%",
                                 (NA if r.diff_pp is None else f"{r.diff_pp:+.1f}%p",
-                                 r.diff_pp if r.diff_pp is not None else 0)] for r in rows], enable_sort=False)
-            for i, r in enumerate(rows):
+                                 r.diff_pp if r.diff_pp is not None else 0),
+                                # 값 없음은 맨 아래로(−1e9) — 부호 있는 값이라 0·−1 이면 가운데 섞인다(R10)
+                                (NA if g is None or g.value is None else f"100판당 {g.value:+.0f}점",
+                                 -1e9 if g is None or g.value is None else g.value)]
+                               for r, g in zip(rows, cells)], enable_sort=False)
+            for i, (r, g) in enumerate(zip(rows, cells)):
                 diff = table.item(i, 5)
                 if not r.no_diff and r.diff_pp is not None:
                     delta_item(diff, r.diff_pp)
-            self._dim_rows(table, [i for i, r in enumerate(rows) if r.thin or r.no_diff])
+                it = table.item(i, col)
+                if it is None or g is None or g.value is None:
+                    continue
+                it.setToolTip(f"±{1.96 * g.se:.0f}점(95%) · 서로 다른 사람 {g.users:,}명 · {g.games:,}판")
+                if g.sig:
+                    delta_item(it, g.value)
+                else:
+                    it.setForeground(QColor(T.TEXT_DIM))
+            self._dim_rows(table, [i for i, r in enumerate(rows) if r.thin or r.no_diff], skip=(col,))
             table.setSortingEnabled(True)
         self.daywr_pair.relayout()
 

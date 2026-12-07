@@ -49,6 +49,10 @@ TERMS: dict[str, tuple[str, str]] = {
     # 134 — 팀컬러 가성비
     "value_money": ("가성비",
                     "같은 순위 구간에서 구단가치가 같은 칸에 든 사람들의 평균 점수보다, 이 팀컬러를 쓰는 사람들이 평균 몇 점 높은지입니다."),
+    # 135 — 하루 승률 기대 대비
+    "expected_gap": ("기대 대비",
+                     "하루 동안 실제로 오른 점수가, 전날 점수가 같은 칸에 있던 사람들이 같은 판 수에서 보통 오르는 점수보다 "
+                     "100판당 몇 점 많은지이고, 최근 원본이 남은 날을 모두 합칩니다."),
 }
 
 
@@ -57,7 +61,7 @@ TERMS: dict[str, tuple[str, str]] = {
 HEADERS: dict[str, str] = {
     "xG": "xg", "ELO": "elo", "평균 ELO": "elo", "백분위": "percentile",
     "FC 합계": "fc", "실효 OVR": "effective_ovr", "구단가치": "club_value", "구단가치 중앙값": "club_value",
-    "내 층 평균": "dist_compare", "스쿼드 OVR": "squad_ovr",
+    "내 층 평균": "dist_compare", "스쿼드 OVR": "squad_ovr", "기대 대비": "expected_gap",
 }
 
 
