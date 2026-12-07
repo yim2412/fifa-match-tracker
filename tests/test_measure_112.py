@@ -312,6 +312,29 @@ def test_plant_r1_post_then_tool_recovers():
         shutil.rmtree(d, ignore_errors=True)
 
 
+# ── 실력 값(136 이 나눠 씁니다 · 2회차 A[중]6) ─────────────────────────────────
+
+SKILL_PI_GOLDEN = (7492, (0.46062697118178303, 0.46062697118178303, 0.46062697118178303, 0.46062697118178303,
+                          0.5731711399992866, 0.3971390156211783), 4536.191613776697)   # 나누기 전 코드에서 뽑았습니다
+
+
+def test_skill_pi_golden_and_split():
+    """`skill_pi` 를 `skill_s` 와 로지스틱으로 나눠도 112 값이 그대로여야 합니다(FAKE_SHRINK 그대로)."""
+    d = _tmp()
+    try:
+        M.make_small_db(d / "s.db", "post")
+        G = M.freeze(d / "s.db", 0, 1 << 40, log=lambda *_: None)
+        pi = M.skill_pi(G)
+        n, picks, total = SKILL_PI_GOLDEN
+        assert len(pi) == n and abs(float(pi.sum()) - total) < 1e-9, (len(pi), float(pi.sum()))
+        got = pi[[0, 1, 7, 50, 333, n - 1]]
+        assert np.allclose(got, picks, rtol=0, atol=1e-12), got
+        s = M.skill_s(G)
+        assert np.allclose(pi, 1.0 / (1.0 + np.exp(-(s[:n] - s[n:]))), rtol=0, atol=1e-15)
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def main() -> int:
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0

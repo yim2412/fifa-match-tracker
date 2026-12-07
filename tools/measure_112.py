@@ -600,7 +600,15 @@ def cell_name(G, cs, i) -> str:
 # ── 가짜 자료(N24) ────────────────────────────────────────────────────────────
 
 def skill_pi(G) -> np.ndarray:
-    """판마다 1쪽이 이길 확률 — 두 사람 그날 실력 값(로짓) 차의 로지스틱. 실력은 (승+5)/(승+패+10) · 날 값은 시즌 쪽으로 5판 수축."""
+    """판마다 1쪽이 이길 확률 — 두 사람 그날 실력 값(로짓) 차의 로지스틱."""
+    s = skill_s(G)
+    n = len(G["r1"])
+    return 1.0 / (1.0 + np.exp(-(s[:n] - s[n:])))
+
+
+def skill_s(G) -> np.ndarray:
+    """판마다 양쪽 그날 실력 값 s(로짓 · 길이 2n — 앞 n 이 1쪽). 실력은 (승+5)/(승+패+10) · 날 값은 시즌 쪽으로 5판 수축.
+    136 이 k 를 곱해 쓰려고 `skill_pi` 에서 뗐습니다(값은 그대로 · `test_skill_pi_golden_and_split`)."""
     r1, r2 = G["r1"], G["r2"]
     dec = (G["et"] == 0) & (((r1 == 1) & (r2 == -1)) | ((r1 == -1) & (r2 == 1)))
     day = kst_day(G["at"])
@@ -618,9 +626,7 @@ def skill_pi(G) -> np.ndarray:
     wd = np.bincount(inv, weights=win & d2)
     nd = np.bincount(inv, weights=d2)
     pd = (wd + FAKE_SHRINK * P[uk // 8192]) / (nd + FAKE_SHRINK)
-    s = np.log(pd / (1 - pd))[inv]
-    n = len(r1)
-    return 1.0 / (1.0 + np.exp(-(s[:n] - s[n:])))
+    return np.log(pd / (1 - pd))[inv]
 
 
 def fake_results(G, pi1, u) -> np.ndarray:
