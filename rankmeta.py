@@ -554,14 +554,6 @@ def _tier_means(conn, top, how) -> TierMeans:
 
 # ── B4 구단가치 분포 ───────────────────────────────────────────────────────
 
-def round2(x: float) -> float:
-    """두 자리 유효숫자로 반올림(27.4억 → 27억)."""
-    if x <= 0:
-        return x
-    e = math.floor(math.log10(x)) - 1
-    return round(x / 10 ** e) * 10 ** e
-
-
 @dataclass
 class ValueBin:
     lo: float | None                   # 구간 왼쪽(포함) — 첫 구간은 None
@@ -598,10 +590,9 @@ def _value_bins(conn) -> ValueBins:
     snap, rows = _last_raw(conn)
     out = ValueBins(at=snap["dt"] if snap else None)
     rs = sorted((r for r in rows.values() if r.value is not None), key=lambda r: r.value)
-    if len(rs) < config.B4_BINS * config.META_MIN_USERS:
+    edges = list(config.B4_EDGES)
+    if len(rs) < (len(edges) + 1) * config.META_MIN_USERS:
         return out
-    k = config.B4_BINS
-    edges = sorted({round2(rs[len(rs) * i // k].value) for i in range(1, k)})
     members: list[list[Row]] = [[] for _ in range(len(edges) + 1)]
     for r in rs:
         members[bisect.bisect_right(edges, r.value)].append(r)

@@ -55,10 +55,19 @@ def _side_blank(p: dict | None) -> bool:
     return "player" in p and not p["player"]
 
 
+def _cut_short(p: dict | None) -> bool:
+    # matchEndType 이 정상(0)이 아닌 판 — 몰수·오류로 중간에 끝나 기록이 남아 있어도 한 판 분량이 아니다(3.16.6).
+    # 값이 없는 판(지어낸 경기·옛 테스트)은 모르는 판이라 정상으로 둔다
+    return end_type(p) not in (None, END_NORMAL)
+
+
 def is_blank(me: dict | None, opp: dict | None) -> bool:
-    """한쪽이라도 선수 기록이 없는 판(108 J1) — 경기당 평균·나 대 상대 비교에서 뺀다. 상대가 없어도 참.
-    나간 쪽 기록은 슛·골·점유율이 전부 0 으로 지워져 와서(F13) 평균을 0 쪽으로, 짝 비교를 한쪽으로 민다."""
-    return _side_blank(me) or _side_blank(opp)
+    """경기당 평균·나 대 상대 비교에서 빼는 판 — 승·무·패와 득실 합계에는 센다. 상대가 없어도 참.
+    ① 한쪽이라도 선수 기록이 없는 판(108 J1): 나간 쪽 기록은 슛·골·점유율이 전부 0 으로 지워져 와서(F13)
+       평균을 0 쪽으로, 짝 비교를 한쪽으로 민다.
+    ② 어느 쪽이든 몰수·오류로 끝난 판(3.16.6): 기록이 남아 있어도 중간에 끊겨 평균을 아래로 끈다
+       (12-06 실측 감독모드 44,809판 중 ①에 안 걸리고 ②만 걸리는 판 143)."""
+    return _side_blank(me) or _side_blank(opp) or _cut_short(me) or _cut_short(opp)
 
 
 def is_champion_or_above(division_id: int | None) -> bool:

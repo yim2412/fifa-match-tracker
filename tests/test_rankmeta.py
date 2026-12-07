@@ -306,28 +306,47 @@ def test_value_bins():
                                grade=1 if i < 300 else 3, w=10, l=10))
         db.snap(T0, rows)
         b = M.value_bins(db.conn)
-        assert len(b.bins) == 8 and sum(x.users for x in b.bins) == 800
-        assert all(x.hi == M.round2(x.hi) for x in b.bins[:-1])
+        assert len(b.bins) == len(config.B4_EDGES) + 1 and sum(x.users for x in b.bins) == 800
+        assert [x.hi for x in b.bins[:-1]] == list(config.B4_EDGES), [x.hi for x in b.bins]
         assert b.bins[0].lo is None and b.bins[-1].hi is None
         assert {c for c, _n, _cells in b.cross} == {"X", "Y", "Z"}
         for _c, n, cells in b.cross:
             assert abs(sum(c.share for c in cells if c) - 100) < 1e-6 or any(c is None for c in cells)
         assert all(len(best) <= 3 for best in b.best)
-        assert M.round2(2_740_000_000) == 2_700_000_000 and M.round2(29720) == 30000
     using(body)
+
+
+def test_value_bins_edges_do_not_follow_the_snapshot():
+    """3.16.6 — 경계는 config 고정이다. 값이 전부 열 배가 돼도 경계는 그대로이고 사람만 다른 칸으로 간다.
+    분위로 자르던 때는 경계가 값을 따라 열 배가 돼 칸 인원이 그대로였다(먼저 그 차이를 단언한다)."""
+    def body(db):
+        rows = [person(i + 1, i + 1, value=(i + 1) * 20_000_000) for i in range(800)]   # 0.2억~160억
+        db.snap(T0, rows)
+        low = M.value_bins(db.conn)
+        assert low.bins[0].users != 80, "8분위처럼 칸마다 100명씩 갈리면 고정 경계를 못 잰다"
+        assert low.bins[0].users == sum(1 for r in rows if r["value"] < config.B4_EDGES[0])
+        assert low.bins[-1].users == 0 and low.bins[-1].elo is None   # 빈 칸도 자리를 지킨다
+    using(body)
+    def body10(db):
+        rows = [person(i + 1, i + 1, value=(i + 1) * 200_000_000) for i in range(800)]  # 2억~1,600억
+        db.snap(T0, rows)
+        high = M.value_bins(db.conn)
+        assert [x.hi for x in high.bins[:-1]] == list(config.B4_EDGES)
+        assert high.bins[-1].users == sum(1 for r in rows if r["value"] >= config.B4_EDGES[-1]) > 0
+    using(body10)
 
 
 def test_value_bins_cells_and_best():
     """칸 인원 5 미만은 빈칸 · 팀컬러 안 씀("")은 구간 상위에 안 나옴 · 구간 값이 채워짐(변이 생존 3줄)."""
     def body(db):
         rows = []
-        for i in range(400):
-            rows.append(person(i + 1, i + 1, value=(i + 1) * 100_000_000, elo=3000.0 + i, color="X", w=10, l=10))
+        for i in range(400):                      # 3억~1,200억 — 고정 경계(config.B4_EDGES) 칸이 전부 찬다
+            rows.append(person(i + 1, i + 1, value=(i + 1) * 300_000_000, elo=3000.0 + i, color="X", w=10, l=10))
         for i in range(20):                       # W 20명 — 맨 위 구간에 16 · 맨 아래에 4(빈칸)
-            rows.append(person(1000 + i, 1000 + i, value=(390 + i) * 100_000_000 if i < 16 else 100_000_000 + i,
+            rows.append(person(1000 + i, 1000 + i, value=(1100 + i) * 100_000_000 if i < 16 else 100_000_000 + i,
                                elo=2000.0, color="W"))
         for i in range(10):                       # 팀컬러 안 씀 — ELO 가 가장 높아도 상위 목록엔 없다
-            rows.append(person(2000 + i, 2000 + i, value=(395 + i) * 100_000_000, elo=9999.0, color=""))
+            rows.append(person(2000 + i, 2000 + i, value=(1105 + i) * 100_000_000, elo=9999.0, color=""))
         db.snap(T0, rows)
         b = M.value_bins(db.conn)
         assert all(x.elo is not None and x.users for x in b.bins), b.bins

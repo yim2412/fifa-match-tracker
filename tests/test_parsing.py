@@ -2907,6 +2907,34 @@ def test_blank_games_out_of_averages_108():
     assert flags == [(True, True), (True, False), (True, True)], flags
 
 
+def test_cut_short_games_out_of_averages_3166():
+    """3.16.6 — 기록이 남은 채 몰수·오류로 끝난 판도 경기당 평균에서 뺀다(승무패 수·득실 합계에는 센다).
+    먼저 이 판이 108 의 빈 판 규칙(선수 0명)에는 안 걸린다는 것을 단언한다 — 그래야 새 규칙만 잰다."""
+    ouid, _, details = _load()
+    base = [d for d in details if models.parse_match(d, ouid) and not models.parse_match(d, ouid).blank]
+    assert base, "정상 판 픽스처가 없다"
+    src = base[0]
+    for who, code in (("me", models.END_FORFEIT_WIN), ("opp", models.END_FORFEIT_LOSE), ("me", models.END_ABORT)):
+        g = json.loads(json.dumps(src))
+        g["matchId"] = f"cut-{who}-{code}"
+        for p in g["matchInfo"]:
+            if (p.get("ouid") == ouid) == (who == "me"):
+                p["matchDetail"]["matchEndType"] = code
+        me = next(p for p in g["matchInfo"] if p.get("ouid") == ouid)
+        opp = next(p for p in g["matchInfo"] if p.get("ouid") != ouid)
+        assert me.get("player") and opp.get("player"), "선수 기록이 남은 판이어야 새 규칙만 잰다"
+        assert models.is_blank(me, opp), (who, code)
+        s_base = models.summarize([models.parse_match(d, ouid) for d in base])
+        s_mix = models.summarize([models.parse_match(d, ouid) for d in base + [g]])
+        assert (s_mix.total, s_mix.blank) == (s_base.total + 1, s_base.blank + 1), (who, code, s_mix, s_base)
+        assert s_mix.goals_for == s_base.goals_for + models.parse_match(g, ouid).my_goals
+    assert not models.is_blank(*[p for p in src["matchInfo"]]), "정상 종료(0)는 빼지 않는다"
+    nokey = json.loads(json.dumps(src))
+    for p in nokey["matchInfo"]:
+        p["matchDetail"].pop("matchEndType", None)
+    assert not models.is_blank(*nokey["matchInfo"]), "종료 유형을 모르는 판은 정상으로 둔다"
+
+
 def test_records_skip_blank_scores_108():
     """점수를 쓰는 업적(무실점 연속·대승)은 빈 판을 건너뛴다 — 몰수패 0:5 가 무실점을 끊거나 상대만 빈 판 9:0 이 대승이 되지 않게(M1)."""
     import records
