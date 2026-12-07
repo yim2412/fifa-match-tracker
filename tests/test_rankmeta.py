@@ -5,6 +5,7 @@ pytest 없이 `python tests/test_rankmeta.py`. 구단주·닉네임·프로필 �
 from __future__ import annotations
 
 import json
+import math
 import os
 import random
 import shutil
@@ -204,35 +205,72 @@ def _team(sn0, color, n, elo, w, lose, value, champs):
                    grade=1 if i < champs else 3) for i in range(n)]
 
 
-def test_value_score_percentiles_by_hand():
+def _people(sn0, color, elos, value):
+    """elos 한 줄에 한 사람 — 순위는 sn 그대로(모두 1만 위 안)."""
+    return [person(sn0 + i, sn0 + i, color=color, elo=e, value=value) for i, e in enumerate(elos)]
+
+
+def test_value_score_residual_by_hand():
+    """134 — 구단가치 칸 평균 대비 잔차의 팀컬러 평균 · ± 95% 폭 · 흐림. 손으로 센 값(ROADMAP "134 설계" 골든)."""
+    e = config.B4_EDGES
+
     def body(db):
-        rows = (_team(1000, "P", 20, 4000.0, 60, 40, 5_000_000_000, 20)      # ELO 1등 · 승률 1등 · 가치 비쌈 5등
-                + _team(2000, "Q", 20, 3900.0, 55, 45, 4_000_000_000, 20)
-                + _team(3000, "R", 20, 3800.0, 50, 50, 3_000_000_000, 20)
-                + _team(4000, "S", 20, 3700.0, 45, 55, 2_000_000_000, 20)
-                + _team(5000, "U", 20, 3600.0, 40, 60, 1_000_000_000, 20)    # 가치 가장 쌈
-                + _team(6000, "V", 19, 4500.0, 90, 10, 1, 19))               # 19명 — 점수 없음
+        rows = (_people(1000, "A", [3100.0] * 10 + [3200.0] * 10, e[0] - 1)     # 칸 0(경계 바로 아래)
+                + _people(2000, "", [3000.0] * 10, e[0] - 1)                    # 빈 이름 — 칸 0 기준선에 든다
+                + _people(3000, "B", [3000.0] * 10 + [3100.0] * 10, e[0])       # 정확히 경계 → 칸 1
+                + [person(3100, 3100, color="B", elo=9999.0, value=None)]       # 구단가치 없음 — n 에서 빠짐(인원 칸엔 든다)
+                + _people(4000, "", [3300.0] * 10, e[0])                        # 빈 이름 — 칸 1
+                + _people(5000, "C", [3500.0 + i for i in range(19)], e[1])     # 19명 — 없음
+                + _people(6000, "D", [3400.0] * 20, e[2])                       # 칸 혼자 · 모두 같음 → 0 · 폭 0 · 흐림
+                + _people(7000, "E", [3000.0] * 20, e[3])                       # sd 0 · 잔차 −100 → 흐리지 않음
+                + _people(8000, "", [3200.0] * 20, e[3]))
         db.snap(T0, rows)
         s = M.value_score(db.conn)
-        assert s.scored and s.eligible == 5
         by = {r.key: r for r in s.rows}
-        # 챔스 비율이 모두 100% → 그 몫은 모두 50 백분위(가르지 않는다)
-        assert all(by[k].pct["champ"] == 50.0 for k in "PQRSU")
-        # P: ELO 100 · 승률 100 · 가치 0(가장 비쌈) → 300 + 200 + 0 + 100 = 600
-        assert abs(by["P"].score - 600) < 1e-9, by["P"].score
-        # U: ELO 0 · 승률 0 · 가치 100 → 0 + 0 + 300 + 100 = 400 · R(가운데): 150 + 100 + 150 + 100 = 500
-        assert abs(by["U"].score - 400) < 1e-9 and abs(by["R"].score - 500) < 1e-9
-        assert by["V"].score is None and s.rows[-1].key == "V"
-        assert sum(config.B3_WEIGHTS.values()) == 1000
+        assert s.scored and s.eligible == 4, (s.scored, s.eligible)
+        # 칸 0: A 20명(합 63,000) + 빈 이름 10명(30,000) → 평균 3,100 · A 잔차 0 ×10, +100 ×10
+        sd = math.sqrt(20 * 50 ** 2 / 19)
+        ci = 1.96 * sd / math.sqrt(20)
+        assert abs(by["A"].score - 50.0) < 1e-9 and abs(by["A"].score_ci - ci) < 1e-9 and by["A"].score_sig, by["A"]
+        # 칸 1: B 20명(61,000) + 빈 이름 10명(33,000) → 평균 3,133.33 · B 평균 3,050 → −83.33(경계값이 칸 0 에 들면 다른 값)
+        assert abs(by["B"].score - (3050.0 - 94000 / 30)) < 1e-9 and abs(by["B"].score_ci - ci) < 1e-9, by["B"]
+        assert by["B"].users == 21, "인원 칸은 구단가치가 빈 사람도 센다"
+        assert by["C"].score is None and by["C"].score_ci is None and not by["C"].score_sig
+        assert by["D"].score == 0.0 and by["D"].score_ci == 0.0 and not by["D"].score_sig, "|0| > 0 은 거짓이라 흐려야 한다"
+        assert abs(by["E"].score + 100.0) < 1e-9 and by["E"].score_ci == 0.0 and by["E"].score_sig
+        assert by[""].score is None, "빈 이름은 기준선에만 든다"
+        assert [r.key for r in s.rows][:4] == ["A", "D", "B", "E"], [r.key for r in s.rows]
     using(body)
 
 
-def test_value_score_too_few_teams():
+def test_value_score_two_teams_and_none():
+    """옛 B3_MIN_TEAMS 는 없다 — 2종이어도 20명이면 낸다 · 20명 넘는 팀컬러가 없으면 scored 거짓."""
     def body(db):
         db.snap(T0, _team(1000, "P", 20, 4000.0, 6, 4, 5, 20) + _team(2000, "Q", 20, 3900.0, 5, 5, 4, 1))
         s = M.value_score(db.conn)
-        assert not s.scored and all(r.score is None for r in s.rows)
+        assert s.scored and s.eligible == 2 and all(r.score is not None for r in s.rows)
     using(body)
+
+    def body2(db):
+        db.snap(T0, _team(1000, "P", 19, 4000.0, 6, 4, 5, 19) + _team(2000, "Q", 3, 3900.0, 5, 5, 4, 1))
+        s = M.value_score(db.conn)
+        assert not s.scored and s.eligible == 0 and all(r.score is None for r in s.rows)
+    using(body2)
+
+
+def test_value_score_champ_dim_edge():
+    """134 U4 — 구간 안 챔스 이상이 B3_CHAMP_DIM_PCT(95) 이상이면 흐림. 949/1000 = 94.9 거짓 · 950/1000 = 95.0 참."""
+    assert config.B3_CHAMP_DIM_PCT == 95
+    for champs, dim in ((949, False), (950, True)):
+        def body(db, champs=champs, dim=dim):
+            rows = _team(1, "P", 1000, 3000.0, 1, 1, 5, champs)
+            rows[-1]["value"] = None   # 구단가치가 빈 사람도 챔스 분모에 든다
+            db.snap(T0, rows + [person(5000, 5000, grade=3)])   # 구간(top=1000) 밖 — 안 센다
+            s = M.value_score(db.conn, 1000)
+            assert abs(s.champ_all - champs / 10) < 1e-9 and s.champ_dim is dim, (s.champ_all, s.champ_dim)
+            b = M.team_color_board(db.conn, 1000)
+            assert (b.champ_all, b.champ_dim) == (s.champ_all, s.champ_dim)
+        using(body)
 
 
 def test_team_color_board_bundles_by_hand():
@@ -253,6 +291,8 @@ def test_team_color_board_bundles_by_hand():
         assert (p.name, p.users, p.day_rate) == ("P", 20, 100.0), p        # 하루 20승 0패 — 승÷(승+패)
         vs = {r.key: r for r in M.value_score(db.conn).rows}
         assert (p.elo, p.rate, p.value, p.champ) == (vs["P"].elo, vs["P"].rate, vs["P"].value, vs["P"].champ)
+        assert (p.score, p.score_ci, p.score_sig) == (vs["P"].score, vs["P"].score_ci, vs["P"].score_sig)
+        assert p.score is not None and b.rows[1].score is None   # 겹치는 이름 팀컬러는 10명
         assert b.rows[1].name == dup and abs(b.rows[1].day_rate - 50.0) < 1e-9   # 10승 10패
         assert M.team_color_board(db.conn) is b, "같은 rank.db 인데 캐시를 안 썼다"
     using(body)
@@ -286,12 +326,6 @@ def test_tc_detail_week_change_bins_owners():
         assert d.then.day_rate is None
         assert M.value_score(db.conn, snap_id=first).at[:10] == T0.date().isoformat()
     using(body)
-
-
-def test_percentiles_ties():
-    p = M._percentiles({"a": 1, "b": 1, "c": 3})
-    assert p["a"] == p["b"] == 25.0 and p["c"] == 100.0
-    assert M._percentiles({"a": 5, "b": 1}, lower_better=True)["b"] == 100.0
 
 
 # ── B4 구단가치 · B6 구간 평균 ────────────────────────────────────────────

@@ -337,6 +337,11 @@ def read_exclude_switch() -> bool:
         return False
 
 
+def value_money_text(score: float) -> str:
+    """134 가성비 글자 — 반올림해 0이면 "0점"("+0점"·"-0점" 금지), 나머지는 부호를 붙인다("+12점" · "-7점")."""
+    return "0점" if round(score) == 0 else f"{score:+,.0f}점"
+
+
 def today_line(now: datetime | None = None) -> str | None:
     """트레이 메뉴 맨 위 "오늘 3승 1무 2패"(109 J10) — 메뉴를 열 때마다 fifa.db 를 읽기 전용으로 직접 센다(창·작업 스레드·요청 0).
     줄을 못 만들면(동의 전 · 지우는 중 · DB 없음 · 내 계정 없음 · 시간 초과 · 어떤 예외든) None.
@@ -11382,26 +11387,30 @@ class MainWindow(QMainWindow):
             return
         note = []   # 78 ① — 빈 칸의 이유만(가성비 · 하루 승률이 안 나오는 까닭)
         if not res.scored:
-            note.append(f"{config.B3_MIN_USERS}명 이상 팀컬러가 {res.eligible}개라 표본이 적어 가성비를 안 냅니다")
+            note.append(f"{config.B3_MIN_USERS}명 이상 쓰는 팀컬러가 없어 가성비를 안 냅니다")
         if not res.day_ready:
             note.append("하루 승률은 하루 간격 스냅숏 둘이 쌓이면 나옵니다")
         self._set_status(self.lb_tcboard_note, " · ".join(note))
         rows = self.tc_board_sort(res.rows, self.cb_tcboard_sort.currentData() or "share")
         top_share = max((r.share for r in rows), default=0) or 1
+        champ_dim = res.champ_dim
+        champ_tip = (f"이 구간은 {res.champ_all:.0f}%가 챔스 이상이라 팀컬러 사이 차이가 거의 없습니다" if champ_dim else "")
         out = []
         for i, r in enumerate(rows, 1):
-            pct = (f"백분위: 점수 {r.pct['elo']:.0f} · 승률 {r.pct['rate']:.0f} · 구단가치 {r.pct['value']:.0f}"
-                   f" · 챔스 {r.pct['champ']:.0f}") if r.pct else ""
             day = NA if r.day_thin or r.day_rate is None else f"{r.day_rate:.1f}%"
+            money = (MetricCell(NA, "가성비", None, glossary.tip("value_money")) if r.score is None else
+                     MetricCell(value_money_text(r.score), "가성비", None if r.score_sig else T.TEXT_DIM,
+                                glossary.tip("value_money", f"±{r.score_ci:,.0f}점(95%) · 같은 구단가치 칸 기준")))
             out.append(MetricRow(
                 r.key, f"{r.users:,}명", (
-                    MetricCell(NA if r.score is None else f"{r.score:,.0f}", "가성비", None, pct),
+                    money,
                     MetricCell(NA if r.elo is None else f"{r.elo:,.0f}", "평균 점수"),
                     MetricCell(NA if r.rate is None else f"{r.rate:.1f}%", "시즌 승÷(승+패)"),
                     MetricCell(day, "하루 승÷(승+패)", None,
                                "어제 순위로 가른 하루 승률입니다. 인원이 적거나 쌍이 없으면 비워 둡니다."),
                     MetricCell(self._won(r.value), "구단가치 중앙값"),
-                    MetricCell(NA if r.champ is None else f"{r.champ:.0f}%", "챔스 이상"),
+                    MetricCell(NA if r.champ is None else f"{r.champ:.0f}%", "챔스 이상",
+                               T.TEXT_DIM if champ_dim else None, champ_tip),
                     MetricCell(f"{r.share:.1f}%", "점유율", T.ACCENT)),
                 rank=i, icon=self._emblem_icon(r.key), fill=r.share / top_share, dim=r.score is None, key=r.key))
         self._tc_board_keep = self._tc_keep()
@@ -18899,7 +18908,7 @@ class TeamColorDialog(QDialog):
         if name in config.TEAMCOLOR_DUP_NAMES:
             note.append("같은 이름 팀컬러를 합친 숫자입니다(1만 명 순위표는 이름만 줍니다)")
         if now.score is None:
-            note.append(f"가성비는 {config.B3_MIN_USERS}명 이상 팀컬러끼리 백분위라 이 팀컬러는 안 냅니다")
+            note.append(f"가성비는 {config.B3_MIN_USERS}명 이상 쓰는 팀컬러만 냅니다")
         self.lb_rank_note.setText(" · ".join(note))
         self.rank_body.setVisible(True)
         self.card_share.setVisible(True)
@@ -18914,6 +18923,11 @@ class TeamColorDialog(QDialog):
                 val, old = (None if val is None else val / 1e8), (None if old is None else old / 1e8)
             elif key in ("rate", "champ"):
                 card.set(NA if val is None else f"{val:.1f}%" if key == "rate" else f"{val:.0f}%")
+            elif key == "score":   # 134 — 같은 구단가치 칸 평균 대비 점수 차 · 목록과 같은 흐림 판정을 글로
+                card.set(NA if val is None else value_money_text(val))
+                card.set_sub("" if val is None else f"±{now.score_ci:,.0f}점" if now.score_sig
+                             else f"±{now.score_ci:,.0f}점 · 보통과 가를 수 없습니다")
+                card.setToolTip(glossary.tip("value_money", "1만 명 기준"))
             else:
                 card.set(NA if val is None else f"{val:,.0f}")
             card.set_delta(val, old, unit, "지난주 대비", digits, neutral)

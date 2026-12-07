@@ -13625,6 +13625,10 @@ def test_teamcolor_dialog_rank_tab():
             assert not dlg.rank_body.isHidden() and dlg.card_share.value.text() == "50.0%"
             assert dlg.rank_cards["elo"].value.text() == f"{d.now.elo:,.0f}"
             assert d.then is not None and "–" in dlg.rank_cards["elo"].delta.text(), dlg.rank_cards["elo"].delta.text()
+            # 134 — 이 픽스처는 구단가치가 없어 가성비가 없다: 칸은 비고 안내 줄에 까닭(값이 있는 길은 이 테스트 끝에서)
+            sc = dlg.rank_cards["score"]
+            assert d.now.score is None and sc.value.text() == app_main.NA and sc.sub.text() == "", (d.now.score, sc.sub.text())
+            assert f"가성비는 {config.B3_MIN_USERS}명 이상 쓰는 팀컬러만 냅니다" in dlg.lb_rank_note.text(), dlg.lb_rank_note.text()
             card = app_main.StatCard("t")   # 구단가치·점유율은 오르내림에 좋고 나쁨이 없다 — ▲ 는 붙되 색은 흐림
             card.set_delta(12.0, 10.0, "억", neutral=True)
             assert card.delta.property("delta_color") == T.TEXT_DIM and "▲ 2.0억" in card.delta.text()
@@ -13639,6 +13643,18 @@ def test_teamcolor_dialog_rank_tab():
             assert not bad and w > 200, (w, bad)
             _tc_dialog_open("없는팀")
             assert "쓰는 사람이 없습니다" in dlg.lb_rank_note.text() and dlg.rank_body.isHidden()
+            # 134 — 구단가치가 있는 스냅숏(팀0~팀5 × 50명)을 위에 쌓으면 가성비 카드: "+12점" 꼴 · 보조 줄 ± 폭 · 흐리면 그 까닭
+            _meta_db_moving()
+            _win._invalidate_rank_views()
+            _tc_dialog_open("팀1")
+            d = dlg.detail
+            sc = dlg.rank_cards["score"]
+            assert d is not None and d.now is not None and d.now.score is not None, "픽스처 팀1 이 가성비를 안 냈다 — 아래 단언이 비었다"
+            assert sc.value.text() == app_main.value_money_text(d.now.score), sc.value.text()
+            want = f"±{d.now.score_ci:,.0f}점" + ("" if d.now.score_sig else " · 보통과 가를 수 없습니다")
+            assert sc.sub.text() == want, (sc.sub.text(), want)
+            assert app_main.glossary.tip("value_money") in sc.toolTip()
+            assert "가성비는" not in dlg.lb_rank_note.text(), dlg.lb_rank_note.text()
         finally:
             dlg.close()
 
@@ -13761,6 +13777,37 @@ def test_rank_meta_tabs_draw_and_fit():
         assert [c.label for c in row0.cells] == ["가성비", "평균 점수", "시즌 승÷(승+패)", "하루 승÷(승+패)", "구단가치 중앙값",
                                                  "챔스 이상", "점유율"], row0.cells
         assert row0.fill == 1.0 and row0.rank == 1
+        # 134 — 가성비 칸 글자·색·말풍선 · 챔스 칸 흐림은 champ_dim 그대로
+        for lr in _win.tc_board_list.rows():
+            r = next(x for x in b.rows if x.key == lr.key)
+            money, champ = lr.cells[0], lr.cells[5]
+            if r.score is None:
+                assert money.text == app_main.NA, money
+            else:
+                assert money.text == app_main.value_money_text(r.score), (money, r.score)
+                assert money.color == (None if r.score_sig else T.TEXT_DIM), (money, r.score_sig)
+                assert f"±{r.score_ci:,.0f}점(95%)" in money.tip and app_main.glossary.tip("value_money") in money.tip, money.tip
+            assert champ.color == (T.TEXT_DIM if b.champ_dim else None), (champ, b.champ_all)
+        assert any(r.score is not None for r in b.rows), "픽스처에서 가성비를 하나도 안 냈다 — 위 단언이 비었다"
+        assert [app_main.value_money_text(x) for x in (0.4, -0.4, 12.4, -7.0, 1234.0)] == ["0점", "0점", "+12점", "-7점", "+1,234점"]
+        # 134 — 순위 구간 1,000명이 다섯 콤보에 다 있고 골라도 예외 없이 그린다(끝나면 1만 명으로 되돌린다)
+        combos = {"daywr": _win.cb_daywr_tier, "tcboard": _win.cb_tcboard_tier, "tiermeans": _win.cb_tmeans_tier,
+                  "wrelo": _win.cb_wrelo_tier, "weekly": _win.cb_weekly_tier}
+        for page, tab, key, _note in META_TABS:
+            cb = combos.get(key)
+            if cb is None:
+                continue
+            _win._go_page(page, tab)
+            i = cb.findData(1000)
+            assert i >= 0 and cb.itemText(i) == "상위 1,000명", (key, [cb.itemText(k) for k in range(cb.count())])
+            cb.setCurrentIndex(i)
+            _win._invalidate(key)
+            cb.setCurrentIndex(cb.count() - 1)
+            _win._invalidate(key)
+        assert len(combos) == 5
+        _win._go_page("메타 분석", "팀컬러")
+        b = _win.tc_board
+        assert _win.cb_tcboard_tier.currentData() == 10000 and b.rows, b
         # 정렬 — 픽스처 여섯은 값이 다 같아(점유율·하루 승률) 여기선 못 잰다 → 지어낸 줄로(손 변이 10번이 초록이었다)
         from types import SimpleNamespace as NS
         mk = lambda k, share, elo, day, thin, score: NS(key=k, share=share, users=int(share), elo=elo, day_rate=day,

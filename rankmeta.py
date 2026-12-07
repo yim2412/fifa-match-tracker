@@ -19,8 +19,8 @@
 규칙·함정 (CLAUDE.md 파일 표에서 옮김 — 2026-10-07):
 랭커 메타 ② 스냅숏 읽기(2.4.1 · 31단계) — rank.db 를 **읽기만**(요청 0 · 쓰기 0). 파일 머리말 표가 규칙: 지금 시즌 · `data_time` ·
 이웃 쌍 `latest_pair`(원본 남은 마지막 둘 · ≤ `RANK_CONT_MAX_H`) · **N10 하루 걸음만 `predict._gap_ok`(수집 시각)** · 음수 차 뺌 ·
-하루 승률·승률→점수는 **앞 스냅숏 순위**로 구간 · 랭커 승률 승÷(승+패). 함수: `day_winrate`(B2) · `value_score`(B3 — `B3_MIN_USERS` 이상 팀컬러끼리 백분위 ·
-`B3_MIN_TEAMS` 미만이면 점수 없음) · `team_color_board`(67 R1 — B3·B2 를 팀컬러 하나로 묶기만) · `value_bins`(B4) · `tier_means`(B6) · `formation_group`/`group_meta`(N6 — B1 은 화면이 묶는다) ·
+하루 승률·승률→점수는 **앞 스냅숏 순위**로 구간 · 랭커 승률 승÷(승+패). 함수: `day_winrate`(B2) · `value_score`(134 가성비 — 구단가치 칸(`B4_EDGES`) 평균 점수 대비 잔차의 팀컬러 평균 ·
+`B3_MIN_USERS` 미만이면 없음 · ± 95% 폭이 0을 품으면 흐림 · 구간 챔스 비율 `champ_all`) · `team_color_board`(67 R1 — B3·B2 를 팀컬러 하나로 묶기만) · `value_bins`(B4) · `tier_means`(B6) · `formation_group`/`group_meta`(N6 — B1 은 화면이 묶는다) ·
 `winrate_to_elo`/`winrate_peers`/`my_day_rate`(N10) · `weekly`(N13) ·
 `rank_moves`/`judge`(N8·N9 — 판정 순서는 `judge` 한 곳) · `find_sn` · `ranked_nicknames`(N7 — DISTINCT 대신 파이썬 집합).
 결과는 (DB 파일, 지금 시즌 스냅숏, 원본 목록, 인자) 키로 캐시(`clear_cache` — 테스트).
@@ -330,21 +330,24 @@ def _last_raw(conn, snap_id: int | None = None) -> tuple[dict | None, dict[int, 
 @dataclass
 class ValueRow:
     key: str
-    users: int
+    users: int                         # 구간 안 전체 인원(점수·구단가치가 빈 사람도 센다)
     elo: float | None                  # 평균 ELO
     rate: float | None                 # 시즌 승÷(승+패) %(사람 합)
     value: float | None                # 구단가치 중앙값(원)
     champ: float | None                # 챔스 이상 비율 %
-    pct: dict = field(default_factory=dict)   # 값 → 백분위 0~100(점수를 낼 때만)
-    score: float | None = None
+    score: float | None = None         # 가성비(134) — 같은 구단가치 칸 평균 대비 점수 차의 평균 · n < B3_MIN_USERS 면 None
+    score_ci: float | None = None      # ± 95% 폭(1.96 × 표본표준편차 ÷ √n)
+    score_sig: bool = False            # |score| > score_ci — 거짓이면 화면이 가성비 칸을 흐린다
 
 
 @dataclass
 class ValueScore:
     at: str | None = None
-    rows: list = field(default_factory=list)  # 점수 내림차순(점수 없는 줄은 뒤 · 인원 순)
-    scored: bool = False                       # 팀컬러가 B3_MIN_TEAMS 이상이라 점수를 냈다
-    eligible: int = 0
+    rows: list = field(default_factory=list)  # 가성비 내림차순(값 없는 줄은 뒤 · 인원 순)
+    scored: bool = False                       # 가성비를 낸 팀컬러가 하나 이상
+    eligible: int = 0                          # 가성비를 낸 팀컬러 수
+    champ_all: float | None = None             # 구간 안 전체의 챔스 이상 %(점수·구단가치가 빈 사람도 센다)
+    champ_dim: bool = False                    # champ_all >= B3_CHAMP_DIM_PCT — 화면이 챔스 칸을 흐린다
 
 
 def _group_stats(rows) -> tuple:
@@ -355,52 +358,43 @@ def _group_stats(rows) -> tuple:
             sum(1 for r in rows if is_champ(r.grade)) * 100 / len(rows) if rows else None)
 
 
-def _percentiles(vals: dict[str, float], lower_better: bool = False) -> dict[str, float]:
-    """백분위 0~100 — 같은 값은 평균 순위. 모두 같으면 모두 50."""
-    keys = sorted(vals, key=lambda k: vals[k])
-    n = len(keys)
-    out: dict[str, float] = {}
-    i = 0
-    while i < n:
-        j = i
-        while j + 1 < n and vals[keys[j + 1]] == vals[keys[i]]:
-            j += 1
-        avg = (i + j) / 2
-        p = 50.0 if n < 2 else avg * 100 / (n - 1)
-        for k in keys[i:j + 1]:
-            out[k] = 100 - p if lower_better else p
-        i = j + 1
-    return out
-
-
 def value_score(conn: sqlite3.Connection, top: int = 10000, snap_id: int | None = None) -> ValueScore:
     """snap_id None = 마지막 원본 스냅숏(지금까지 그대로) · 주면 그 시점(67 R2 지난주 대비 — 캐시 키도 따로)."""
     return _cached("value_score", conn, (top, snap_id), lambda: _value_score(conn, top, snap_id))
 
 
 def _value_score(conn, top, snap_id=None) -> ValueScore:
+    """134 가성비 — 구단가치 칸(B4_EDGES · `_value_bins` 와 같은 bisect_right) 평균 점수 대비 잔차를 팀컬러마다 평균한다.
+    기준선에는 팀컬러 이름이 빈 사람도 넣는다(그 가격대의 "보통"을 재는 것). 규칙 표는 ROADMAP "134 설계"."""
     snap, rows = _last_raw(conn, snap_id)
     out = ValueScore(at=snap["dt"] if snap else None)
+    inside = [r for r in rows.values() if r.rank <= top]
+    if inside:
+        out.champ_all = sum(1 for r in inside if is_champ(r.grade)) * 100 / len(inside)
+        out.champ_dim = out.champ_all >= config.B3_CHAMP_DIM_PCT
     by: dict[str, list[Row]] = {}
-    for r in rows.values():
-        if r.rank <= top:
-            by.setdefault(r.color or "", []).append(r)
+    for r in inside:
+        by.setdefault(r.color or "", []).append(r)
+    base = [(r, bisect.bisect_right(config.B4_EDGES, r.value)) for r in inside if r.elo is not None and r.value is not None]
+    sums: dict[int, list[float]] = {}
+    for r, c in base:
+        sums.setdefault(c, []).append(r.elo)
+    cell_mean = {c: sum(v) / len(v) for c, v in sums.items()}
+    resid: dict[str, list[float]] = {}
+    for r, c in base:
+        resid.setdefault(r.color or "", []).append(r.elo - cell_mean[c])
     for key, rs in by.items():
-        out.rows.append(ValueRow(key, len(rs), *_group_stats(rs)))
-    elig = [r for r in out.rows if r.key and r.users >= config.B3_MIN_USERS
-            and None not in (r.elo, r.rate, r.value, r.champ)]
-    out.eligible = len(elig)
-    if len(elig) >= config.B3_MIN_TEAMS:
-        out.scored = True
-        pcts = {
-            "elo": _percentiles({r.key: r.elo for r in elig}),
-            "rate": _percentiles({r.key: r.rate for r in elig}),
-            "value": _percentiles({r.key: r.value for r in elig}, lower_better=True),
-            "champ": _percentiles({r.key: r.champ for r in elig}),
-        }
-        for r in elig:
-            r.pct = {k: pcts[k][r.key] for k in pcts}
-            r.score = sum(config.B3_WEIGHTS[k] * r.pct[k] / 100 for k in pcts)
+        row = ValueRow(key, len(rs), *_group_stats(rs))
+        res = resid.get(key, [])
+        n = len(res)
+        if key.strip() not in ("", "-") and n >= config.B3_MIN_USERS:
+            m = sum(res) / n
+            sd = math.sqrt(sum((x - m) ** 2 for x in res) / (n - 1))
+            row.score, row.score_ci = m, 1.96 * sd / math.sqrt(n)
+            row.score_sig = abs(m) > row.score_ci
+        out.rows.append(row)
+    out.eligible = sum(1 for r in out.rows if r.score is not None)
+    out.scored = out.eligible > 0
     out.rows.sort(key=lambda r: (r.score is None, -(r.score or 0), -r.users, r.key))
     return out
 
@@ -411,12 +405,13 @@ class TcBoardRow:
     name: str                          # rank.db 맨 이름
     users: int
     share: float                       # % — 분모는 이 구간의 빈 이름·"-" 뺀 인원(usage_counts 와 같은 규칙)
-    score: float | None                # 가성비(B3 — value_score 그대로)
+    score: float | None                # 가성비(134 — value_score 그대로 · 점)
+    score_ci: float | None             # ± 95% 폭
+    score_sig: bool                    # 거짓이면 가성비 칸을 흐린다
     elo: float | None
     rate: float | None                 # 시즌 승÷(승+패) %
     value: float | None                # 구단가치 중앙값
     champ: float | None                # 챔스 이상 %
-    pct: dict
     day_rate: float | None             # 하루 승÷(승+패) % — 앞 스냅숏 순위로 가름(day_winrate) · 쌍이 없으면 None
     day_thin: bool                     # 하루 인원 META_MIN_USERS 미만(그 줄이 없으면 True)
 
@@ -427,6 +422,8 @@ class TcBoard:
     rows: list = field(default_factory=list)   # 인원 내림차순
     scored: bool = False
     eligible: int = 0
+    champ_all: float | None = None             # value_score 그대로
+    champ_dim: bool = False                    # value_score 그대로 — 챔스 칸 흐림
     day_ready: bool = False
     total: int = 0                             # 점유율 분모
 
@@ -440,7 +437,8 @@ def team_color_board(conn: sqlite3.Connection, top: int = 10000, snap_id: int | 
 
 def _team_color_board(conn, top, snap_id=None) -> TcBoard:
     vs = value_score(conn, top, snap_id)
-    out = TcBoard(at=vs.at, scored=vs.scored, eligible=vs.eligible)
+    out = TcBoard(at=vs.at, scored=vs.scored, eligible=vs.eligible, champ_all=vs.champ_all,
+                 champ_dim=vs.champ_dim)
     if vs.at is None:
         return out
     dw = day_winrate(conn, top, "raw") if snap_id is None else DayWinrate()
@@ -451,7 +449,7 @@ def _team_color_board(conn, top, snap_id=None) -> TcBoard:
     for r in rows:
         d = day.get(r.key)
         out.rows.append(TcBoardRow(teamcolor.label(r.key, None), r.key, r.users, r.users * 100 / out.total if out.total else 0.0,
-                                   r.score, r.elo, r.rate, r.value, r.champ, r.pct,
+                                   r.score, r.score_ci, r.score_sig, r.elo, r.rate, r.value, r.champ,
                                    d.rate if d is not None else None, d is None or d.thin))
     out.rows.sort(key=lambda x: (-x.users, x.key))
     return out
