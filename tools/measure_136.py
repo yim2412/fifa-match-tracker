@@ -58,7 +58,7 @@ import store  # noqa: E402
 import teamcolor_calc  # noqa: E402
 
 # ── 판정 규칙(ROADMAP 136 관문 측정 절 · 10판 · 계획 검토 끝) ─────────────────────
-RULE_COMMIT = "dcbd7b5"            # 계획 검토 끝 · 장부 표는 이 파일의 TABLE(조각 ① 첫 커밋)
+RULE_COMMIT = "e298cbc"            # 장부 표(TABLE)가 들어간 조각 ① 커밋 · 판정 숫자는 계획 검토 끝 dcbd7b5 그대로
 FIRST_T0 = date(2026, 12, 11)      # 시즌 시작 11-26 08시에서 14일을 넘는 첫 0시 KST
 FREEZE_MARGIN_D = 2                # T0 + 2일 전에는 얼리지 않음 · 뒤 T0 = 실행일 − 2일
 MIN_SEASON_DAYS = 14
