@@ -3551,6 +3551,9 @@ def test_main_starts_update_check_after_show():
         def attach_squad_sched(self, sched):
             calls.append("같은 OVR")  # 같은 셸이 쥐고 붙여 준다(122)
 
+        def attach_track_sched(self, sched):
+            calls.append("1시간 기록")  # 같은 셸이 쥐고 붙여 준다(137)
+
         def open_last_account(self):
             calls.append("마지막 계정")
 
@@ -3596,9 +3599,9 @@ def test_main_starts_update_check_after_show():
     assert config.OPEN_LAST_ACCOUNT is False, "기본값이 켜져 있다 — 켜자마자 지난 닉네임이 검색된다"
     # 대신 마지막 계정의 저장된 경기를 뒤에서 읽어만 둔다(그 계정을 검색하면 DB 읽기를 건너뛴다)
     tail = ["랭커 픽 정리", f"색인 {config.SQUAD_BACKFILL_DELAY_S}초 뒤"]
-    assert run(False) == ["창", "랭킹 수집", "구단주 분포", "카드 정보", "같은 OVR", "show", "새 버전 확인", "캐시 정리", "강화 바탕", *tail,
+    assert run(False) == ["창", "랭킹 수집", "구단주 분포", "카드 정보", "같은 OVR", "1시간 기록", "show", "새 버전 확인", "캐시 정리", "강화 바탕", *tail,
                           "미리 읽기"], calls
-    assert run(True) == ["창", "랭킹 수집", "구단주 분포", "카드 정보", "같은 OVR", "show", "새 버전 확인", "캐시 정리", "강화 바탕", *tail,
+    assert run(True) == ["창", "랭킹 수집", "구단주 분포", "카드 정보", "같은 OVR", "1시간 기록", "show", "새 버전 확인", "캐시 정리", "강화 바탕", *tail,
                          "마지막 계정"], calls
 
 
@@ -3636,6 +3639,9 @@ def test_main_tray_mode_makes_hidden_window_without_prefetch():
             pass
 
         def attach_squad_sched(self, sched):
+            pass
+
+        def attach_track_sched(self, sched):
             pass
 
         def schedule_backfill(self, delay_s):
@@ -10533,7 +10539,8 @@ def test_notice_versions_split_first_and_reask():
                                             (17, False, True, True),    # 18 이 올라서 17 동의자도 수집을 켰으면(110 ④ 저장 전술)
                                             (18, False, True, True),    # 19 가 올라서 18 동의자도 수집을 켰으면(122 같은 OVR 비교 자료)
                                             (19, False, True, True),    # 20 이 올라서 19 동의자도 수집을 켰으면(3.15.2 켤 때 확인 문장을 뺐다)
-                                            (20, False, False, True)]:
+                                            (20, False, True, True),    # 21 이 올라서 20 동의자도 수집을 켰으면(137 1시간 기록 — 기능 동의는 토글의 확인 창)
+                                            (21, False, False, True)]:
             config.NOTICE_ACCEPTED = acc
             assert (config.notice_needed(), config.notice_update_pending(), config.track_allowed()) == \
                 (needed, pending, track), acc
@@ -10543,7 +10550,7 @@ def test_notice_versions_split_first_and_reask():
         # 2.5.1: 7 = 포지션 특성 — 6 동의자는 수집을 켰을 때만 다시 묻는다(U6)
         # 2.6.1: 8 = 표 칸 그림 — 수집과 무관하게 2~7 동의자 전원에게 다시 묻는다(NOTICE_COLLECT_ONLY_FROM 도 8)
         assert (config.NOTICE_VERSION, config.TRAIT_NOTICE_VERSION, config.META_NOTICE_VERSION, config.CHIP_NOTICE_VERSION,
-                config.PRICE_NOTICE_VERSION, config.TRACK_NOTICE_VERSION, config.NOTICE_BASE_VERSION) == (20, 7, 6, 5, 4, 3, 2)
+                config.PRICE_NOTICE_VERSION, config.TRACK_NOTICE_VERSION, config.NOTICE_BASE_VERSION) == (21, 7, 6, 5, 4, 3, 2)
         # 2.11.1: 11 = 내 계정 최종 순위 확인(B8) · 구단주 요약의 자리별 값(C4) — 둘 다 수집을 켠 사람 몫(COLLECT_ONLY_FROM 은 8 그대로)
         assert config.PREDICT_CHECK_NOTICE_VERSION == config.OWNER_DIST_V2_NOTICE_VERSION == 11
         # 2.12.1: 12 = 카드 정보 자동 채우기 — 수집과 무관한 따로 토글이지만 COLLECT_ONLY_FROM 은 8 그대로(토글을 누를 때 묻는다)
@@ -10663,7 +10670,8 @@ NOTICE_GOLDEN = {8: "a3253bc7f91f6821", 9: "5c222c68aff4b67f",   # 8 = 2.6.1 표
                  13: "fc242bfee19fa311",                          # 13 = 2.12.2 다른 구단주의 챔스 이상 판수 범위(57 ⓪ — 보상 100판당)
                  14: "ca182e7bf1bf2efc",                          # 14 = 2.13.1 상대 점수 보여 주기 · 내 스쿼드 특성 · [정보 › 저장 공간] · 넥슨 페이지 열기(57)
                  15: "7393043af5fa162b",                                   # 15 = 3.10.1 켤 때 내 계정의 새 경기 확인(108 C — 오픈API 만)
-                 20: "d577b7de8ab7c822",                                   # 20 = 3.15.2 켤 때 내 계정 확인(108 C)을 뺀 문장
+                 21: "f37dc1e3cfb6e701",                                   # 21 = 137 따라가기 1시간 기록(따로 켜는 토글 · 확인 창이 그 기능의 동의)
+                 20: "d577b7de8ab7c822",                                 # 20 = 3.15.2 켤 때 내 계정 확인(108 C)을 뺀 문장
                  19: "cb8a9ad031f611d9",                                   # 19 = 3.15.1 같은 OVR 비교 자료 받기(122 — 랭킹 수집 안 따로 켜는 토글)
                  18: "c318775aef609f08",                                   # 18 = 3.14.1 [전술 보기]를 누를 때 랭커의 저장 전술 읽기(110 ④)
                  17: "f6af56e6cab9566d",                                   # 17 = 3.13.1 [스펙업 순서] 탭을 연 동안 카드 시세·능력치 읽기(121 ②)

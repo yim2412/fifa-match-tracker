@@ -1093,9 +1093,10 @@ def _clear_marker(db_path: Path | str) -> Path:
 
 def mark_clear_elo(db_path: Path | str, keep_ouid: str | None) -> None:
     """ELO 지우기가 잠김 등으로 실패했다 — 표시를 남겨 다음에 켤 때(clear_elo_pending) 지운다.
-    조용히 넘기면 사용자에겐 지웠다고 보인다(1.3.1 검토 A 마지막 7)."""
+    조용히 넘기면 사용자에겐 지웠다고 보인다(1.3.1 검토 A 마지막 7). 둘째 줄은 **누른 때의** 1시간 기록 토글(137 N10 —
+    켜져 있었으면 따라가기 명단을 남긴다 · 옛 표시는 한 줄이라 꺼짐으로 읽는다)."""
     try:
-        _clear_marker(db_path).write_text(keep_ouid or "", encoding="utf-8")
+        _clear_marker(db_path).write_text(f"{keep_ouid or ''}{chr(10)}track={1 if _keep_track_now() else 0}", encoding="utf-8")
     except OSError:
         pass
 
@@ -1105,10 +1106,12 @@ def clear_elo_pending(db_path: Path | str) -> bool:
     m = _clear_marker(db_path)
     if not m.exists():
         return False
-    keep = m.read_text(encoding="utf-8", errors="replace").strip() or None
+    lines = m.read_text(encoding="utf-8", errors="replace").splitlines() or [""]
+    keep = lines[0].strip() or None
+    keep_track = any(x.strip() == "track=1" for x in lines[1:])
     conn = open_db(db_path)
     try:
-        clear_elo(conn, keep)
+        clear_elo(conn, keep, keep_track=keep_track)
     finally:
         conn.close()
     m.unlink(missing_ok=True)
@@ -1157,18 +1160,29 @@ def elo_history(conn: sqlite3.Connection, ouid: str) -> list[dict]:
 PREDICT_FINAL_PREFIX = "predict_final:"      # trade_state 키 predict_final:<ouid>:<season_start> = JSON {rank, state, first, last}
 
 
-def clear_elo(conn: sqlite3.Connection, keep_ouid: str | None = None) -> int:
-    """ELO 기록 지우기 — keep_ouid 가 있으면 그 계정 것만 남긴다. → 지운 줄 수."""
+def _keep_track_now() -> bool:
+    """1시간 기록 토글이 켜져 있나(.env 값 — 웹 데이터와 무관하게 사용자가 켜 둔 것) — 그러면 랭킹 수집 지우기가 명단을 남긴다(R13)."""
+    return bool(config.TRACK_HOURLY_ON)
+
+
+def clear_elo(conn: sqlite3.Connection, keep_ouid: str | None = None, keep_track: bool | None = None) -> int:
+    """ELO 기록 지우기 — keep_ouid 가 있으면 그 계정 것만 남긴다. → 지운 줄 수.
+    따라가기 명단(elo_track)은 1시간 기록 토글이 켜져 있으면 남긴다(137 R13 · N10 — 명단은 사용자가 고른 것이고, 비우면 1시간 기록이
+    조용히 멈춘다). 판정은 여기 한 곳 · keep_track 을 주면 그 값(미뤄 지우는 길이 누른 때의 값을 넘긴다). 1시간 기록 표는 안 건드린다."""
+    if keep_track is None:
+        keep_track = _keep_track_now()
     # 따라가기 목록도 같은 규칙 — 남길 계정 외에는 같이 빠진다(지운 사람이 다음 회차에 다시 쌓이지 않게)
     if keep_ouid:
         cur = conn.execute("DELETE FROM elo_history WHERE ouid <> ?", (keep_ouid,))
-        conn.execute("DELETE FROM elo_track WHERE ouid <> ?", (keep_ouid,))
+        if not keep_track:
+            conn.execute("DELETE FROM elo_track WHERE ouid <> ?", (keep_ouid,))
         conn.execute("DELETE FROM predictions WHERE ouid <> ?", (keep_ouid,))
         conn.execute("DELETE FROM trade_state WHERE key LIKE ? AND key NOT LIKE ?",
                      (PREDICT_FINAL_PREFIX + "%", f"{PREDICT_FINAL_PREFIX}{keep_ouid}:%"))
     else:
         cur = conn.execute("DELETE FROM elo_history")
-        conn.execute("DELETE FROM elo_track")
+        if not keep_track:
+            conn.execute("DELETE FROM elo_track")
         conn.execute("DELETE FROM predictions")
         conn.execute("DELETE FROM trade_state WHERE key LIKE ?", (PREDICT_FINAL_PREFIX + "%",))
     conn.commit()

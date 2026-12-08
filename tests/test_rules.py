@@ -782,6 +782,7 @@ def _drive_uncovered() -> None:
             finally:
                 config.WEB_DATA = _on
             trackhourly.load_ref_state(conn)
+            trackhourly.load_status(conn)
             trackhourly.should_turn_off(conn, "2026-12-01T00:00:00")
             store.list_accounts(conn)
             store.load_details_by_ids(conn, ["a", "b"])

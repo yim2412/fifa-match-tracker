@@ -270,7 +270,7 @@ WEB_DATA_OFF_MSG = "넥슨 홈페이지 데이터 읽기가 꺼져 있습니다.
 # 올려 이미 동의한 사람에게도 다시 보인다. v0.3.0 까지는 안내 없이 웹 데이터가 켜져 있었고
 # .env 에 이 값이 없으므로, 그 사람들도 업데이트 뒤 한 번 보게 된다.
 NOTICE_VAR = "FIFA_NOTICE"
-NOTICE_VERSION = 20  # 20 = 3.15.2 켤 때 내 계정 확인(108 C)을 뺀 문장 · 19 = 3.15.1 같은 OVR 비교 자료 받기(122 · 랭킹 수집 안 따로 켜는 토글) · 18 = 3.14.1 [전술 보기]를 누를 때 랭커의 저장 전술 읽기(110 ④) · 17 = 3.13.1 [스펙업 순서] 탭을 연 동안 후보 카드의 시세·능력치 자동 읽기(121) · 16 = 3.10.1 API 키를 Windows 자격 증명 관리자에(109 C) · 2 =1.1.1 랭킹 수집·ELO 기록 안내 · 3 = 1.3.1 고른 구단주 ELO 를 하루 한 번 이어서 기록
+NOTICE_VERSION = 21  # 21 = 137 따라가기 1시간 기록(따로 켜는 토글 · 확인 창이 그 기능의 동의 · NOTICE_COLLECT_ONLY_FROM 은 그대로) · 20 = 3.15.2 켤 때 내 계정 확인(108 C)을 뺀 문장 · 19 = 3.15.1 같은 OVR 비교 자료 받기(122 · 랭킹 수집 안 따로 켜는 토글) · 18 = 3.14.1 [전술 보기]를 누를 때 랭커의 저장 전술 읽기(110 ④) · 17 = 3.13.1 [스펙업 순서] 탭을 연 동안 후보 카드의 시세·능력치 자동 읽기(121) · 16 = 3.10.1 API 키를 Windows 자격 증명 관리자에(109 C) · 2 =1.1.1 랭킹 수집·ELO 기록 안내 · 3 = 1.3.1 고른 구단주 ELO 를 하루 한 번 이어서 기록
 #                     4 = 1.4.1 거래 기록(키 주인 것) · 가계부용 시세 자동 읽기
 #                     5 = 2.1.1 축구장 칩의 카드 정보(시세·급여·OVR) 자동 읽기 · 랭커 픽(16단계) — 최종 문구는 17단계 공개 직전
 #                     6 = 2.3.1 다른 구단주의 사람별 값(프로필 번호만)을 그 시즌 동안 — 슈챔 연속(55 에서 '상위 20 연속' 으로 바로잡음)·최고점·첫 챔스(U1)
@@ -308,6 +308,9 @@ TACTIC_NOTICE_VERSION = 18
 # 122 같은 OVR 비교 자료(squadcmp.py)는 이 버전 동의 뒤부터. 조각 ①② 동안은 99 로 닫아 두었다가 조각 ③(3.15.1)에서 19 로 열었다.
 # NOTICE_VERSION 보다 크면 [정보] 의 토글과 저장 공간 줄도 숨긴다(squad_cmp_open)
 SQUAD_CMP_NOTICE_VERSION = 19
+# 137 따라가기 1시간 기록의 위험 문구 판 — NOTICE_ACCEPTED 가 아니라 .env TRACK_HOURLY_ON 과 견준다(R12 · 토글의 확인 창이 동의 · U7).
+# 이 기능의 위험 문구가 실제로 바뀔 때만 올린다(N13). 올리면 켜 둔 사람도 꺼진 것으로 보고 [정보] 에 "안내가 바뀌어 꺼졌습니다"
+TRACK_HOURLY_NOTICE_VERSION = 1
 MY_TRAIT_NOTICE_VERSION = 14   # 57 K12 내 스쿼드 특성(내 닉네임을 스쿼드메이커에 보낸다 · fifa.db my_traits)은 이 버전 동의 뒤부터
 # 이 버전 이상 동의자에게 남은 바뀐 점은 랭킹 수집을 켠 사람에게만 해당한다 — 수집을 끈 사람에겐 다시 묻지 않고,
 # 수집을 켤 때 묻는다(32단계 U6). 수집과 무관한 안내를 또 올리면 이 값도 같이 올린다 — 8 이 그렇다(그림은 수집과 무관하게
@@ -400,6 +403,15 @@ SQUAD_CMP_VAR = "FIFA_SQUAD_CMP"
 SQUAD_CMP_OFF_VAR = "FIFA_SQUAD_CMP_OFF"
 SQUAD_CMP_ON = os.getenv(SQUAD_CMP_VAR, "").strip()
 SQUAD_CMP_OFF = os.getenv(SQUAD_CMP_OFF_VAR, "").strip()
+# 따라가기 1시간 기록(137) — 값은 토글을 켤 때 확인 창에서 동의한 판 번호(빈 값 = 꺼짐 · R12 · NOTICE_ACCEPTED 와 따로).
+# _AT 은 켠 시각(막힘이 이어진 날은 이 뒤만 센다) · _OFF 는 스스로 끈 사유(blocked — 사용자가 끄면 빈 값).
+# 랭킹 수집과 따로 켜고 끈다(138 노트북 수집 전용 모드). set_track_hourly 가 재할당한다 — 다른 모듈은 config.TRACK_HOURLY_ON 으로 읽는다.
+TRACK_HOURLY_VAR = "FIFA_TRACK_HOURLY"
+TRACK_HOURLY_AT_VAR = "FIFA_TRACK_HOURLY_AT"
+TRACK_HOURLY_OFF_VAR = "FIFA_TRACK_HOURLY_OFF"
+TRACK_HOURLY_ON = os.getenv(TRACK_HOURLY_VAR, "").strip()
+TRACK_HOURLY_AT = os.getenv(TRACK_HOURLY_AT_VAR, "").strip()
+TRACK_HOURLY_OFF = os.getenv(TRACK_HOURLY_OFF_VAR, "").strip()
 # 둘러보기면 끈다 — 부모가 env 에서 빼고 넘기지만(demo.child_env) 두 겹으로. 동의는 "다 본 것" 으로(관문 함수가 화면을 비우지 않게 —
 # 요청은 위 스위치가 다 꺼져 있어 안 나간다)
 if DEMO:
@@ -407,6 +419,7 @@ if DEMO:
     KEY_STATE = "none"
     WEB_DATA = RANK_COLLECT = UPDATE_CHECK = False
     OWNER_DIST_ON = OWNER_DIST_OFF = CARD_BACKFILL_ON = CARD_BACKFILL_OFF = SQUAD_CMP_ON = SQUAD_CMP_OFF = ""
+    TRACK_HOURLY_ON = TRACK_HOURLY_AT = TRACK_HOURLY_OFF = ""
     NOTICE_ACCEPTED = NOTICE_VERSION
 RANK_DB_PATH = DATA_DIR / "rank.db"  # fifa.db 와 따로 — 지우기가 파일 삭제라 VACUUM 이 필요 없다(ROADMAP 1.1.1)
 RANK_COLLECT_INTERVAL_H = 24
@@ -471,7 +484,9 @@ WEEKLY_PARK_DAYS = 7
 OPP_CARD_MIN = 5                    # 상대가 쓰는 카드 — 만난 판이 이보다 적으면 흐림
 N12_START_DAYS = 3                  # 시즌 시작일보다 이만큼 넘게 뒤에 처음 본 사람은 첫 챔스 판수를 '늦게 봄'으로
 RANK_CKPT_WARN = 24                 # WAL 비우기가 이만큼 이어서 막히면 [정보] 에 한 줄
-ELO_TRACK_MAX = 5                   # 하루 한 번 ELO 를 이어서 기록할 구단주 — 사용자가 직접 고른다(1.3.1 사용자 ⑥)
+ELO_TRACK_MAX = 10                  # ELO 를 이어서 기록할 구단주 — 사용자가 직접 고른다(1.3.1 사용자 ⑥ · 137 에서 5 → 10)
+TRACK_TICK_S = 600                  # 1시간 기록 예약 틱(U5 — 10분마다 컷 1쪽으로 기준 시각을 본다)
+TRACK_FIRST_S = 120                 # 켠 뒤 첫 틱(U1 — 켤 때 넥슨 요청 0 · test_startup_108)
 # 따라가기 1시간 기록(137) — 값 셋(PROBE·GAP·CAP)은 노트북 실측(DATA_DIR/measure_137) 12-08 중간값(9시간 반):
 # 기준 시각 XX:00 은 XX:53~XX:60 에 처음 보였고, 밤에는 22:00 다음이 01:00 이었다(3시간 건너뜀). 12-11 72시간 끝나면 다시 맞춘다
 TRACK_PROBE_FROM_MIN = 50           # 정각 뒤 이 분부터 10분 틱마다 컷 1쪽으로 기준 시각이 바뀌었는지 본다(U5)
@@ -1349,6 +1364,53 @@ def _card_backfill_of(vals: dict) -> bool:
         accepted = 0
     disk = (vals.get(WEB_DATA_VAR) or "0").strip() == "1" and accepted >= CARD_BACKFILL_NOTICE_VERSION
     return disk and card_backfill_allowed()
+
+
+def _int0(v) -> int:
+    try:
+        return int(str(v or "").strip() or 0)
+    except ValueError:
+        return 0
+
+
+def track_hourly_allowed() -> bool:
+    """1시간 기록(137)을 받아도 되나(이 프로세스 값) — 처음 동의 · 웹 데이터 · 토글에 적힌 판 ≥ TRACK_HOURLY_NOTICE_VERSION(R12).
+    랭킹 수집은 안 본다(따로 켜는 토글 · 138). 키가 없어도 돈다 — 닉네임 확인(오픈API)만 건너뛴다(M6)."""
+    return (not DEMO and not notice_needed() and WEB_DATA
+            and _int0(TRACK_HOURLY_ON) >= TRACK_HOURLY_NOTICE_VERSION)
+
+
+def track_hourly_stale() -> bool:
+    """켜 두었는데 위험 문구 판이 올라가 꺼진 것으로 보는가 — [정보] 에 "안내가 바뀌어 꺼졌습니다"(R12 · N13)."""
+    return bool(TRACK_HOURLY_ON) and _int0(TRACK_HOURLY_ON) < TRACK_HOURLY_NOTICE_VERSION
+
+
+def read_track_hourly() -> bool | None:
+    """.env 를 디스크에서 다시 읽어 1시간 기록이 켜졌나 — 다른 실행본·손 수정. 토글 전역도 맞춘다.
+    디스크와 이 프로세스 값이 **둘 다** 허락해야 참이다. 못 읽으면 None — 그 틱은 아무것도 안 한다."""
+    global TRACK_HOURLY_ON, TRACK_HOURLY_AT, TRACK_HOURLY_OFF
+    if DEMO:
+        return False
+    vals = _read_env_disk()
+    if vals is None:
+        return None
+    TRACK_HOURLY_ON = (vals.get(TRACK_HOURLY_VAR) or "").strip()
+    TRACK_HOURLY_AT = (vals.get(TRACK_HOURLY_AT_VAR) or "").strip()
+    TRACK_HOURLY_OFF = (vals.get(TRACK_HOURLY_OFF_VAR) or "").strip()
+    return (vals.get(WEB_DATA_VAR) or "0").strip() == "1" and track_hourly_allowed()
+
+
+def set_track_hourly(on: bool, reason: str = "") -> None:
+    """1시간 기록 토글 — 켜면 지금 판 번호(확인 창에서 본 판 · R12)와 켠 시각, 끄면 빈 값과 사유(blocked · 사용자가 끄면 "").
+    웹 데이터를 꺼도 이 값은 그대로 둔다(다시 켜면 이어짐 · 2회차 진입점 표). 기록은 끄더라도 남긴다(U8)."""
+    global TRACK_HOURLY_ON, TRACK_HOURLY_AT, TRACK_HOURLY_OFF
+    ver = str(TRACK_HOURLY_NOTICE_VERSION) if on else ""
+    at = datetime.now().isoformat(timespec="seconds") if on else ""
+    why = "" if on else reason
+    _save_env(TRACK_HOURLY_VAR, ver)
+    _save_env(TRACK_HOURLY_AT_VAR, at)
+    _save_env(TRACK_HOURLY_OFF_VAR, why)
+    TRACK_HOURLY_ON, TRACK_HOURLY_AT, TRACK_HOURLY_OFF = ver, at, why
 
 
 def read_card_row() -> tuple[bool | None, bool | None]:

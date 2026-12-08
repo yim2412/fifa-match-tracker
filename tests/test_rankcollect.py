@@ -1385,14 +1385,14 @@ def test_track_list_caps_at_five():
             store.track_add(c, f"o{i}", 900000 + i, f"n{i}")
         store.track_add(c, "o0", None, "새이름")            # 이미 있는 계정은 자리를 안 먹는다(번호는 그대로)
         try:
-            store.track_add(c, "o9", 1, "x")
-            raise AssertionError("6명째를 받았다")
+            store.track_add(c, "ox", 1, "x")
+            raise AssertionError(f"{config.ELO_TRACK_MAX + 1}명째를 받았다")
         except store.TrackFull:
             pass
         lst = store.track_list(c)
         assert len(lst) == config.ELO_TRACK_MAX and lst[0]["nickname"] == "새이름" and lst[0]["profile_sn"] == 900000
         store.track_remove(c, "o1")
-        store.track_add(c, "o9", 1, "x")                     # 하나 빼면 다시 들어간다
+        store.track_add(c, "ox", 1, "x")                     # 하나 빼면 다시 들어간다
         c.close()
 
 

@@ -233,12 +233,12 @@ def finish_threads(threads, budget_ms: int) -> None:
 
 # ── 앱 껍데기 ─────────────────────────────────────────────────────────
 class AppShell(QObject):
-    """창 밖에서 사는 것들 — 트레이 · 랭킹 수집 예약 · 구단주 분포 예약 · 같은 OVR 예약 · 카드 정보 자동 채우기 예약 · 상주 중 업데이트 확인 · 종료 · 숨긴 창 내려놓기.
+    """창 밖에서 사는 것들 — 트레이 · 랭킹 수집 예약 · 구단주 분포 예약 · 같은 OVR 예약 · 카드 정보 자동 채우기 예약 · 1시간 기록 예약 · 상주 중 업데이트 확인 · 종료 · 숨긴 창 내려놓기.
     창(MainWindow)은 없을 수도 있다(--tray 로 켰는데 안내 동의·키가 필요할 때 — 열 때 만든다)."""
 
     def __init__(self, app: QApplication, open_window: Callable[[], object] | None = None, sched=None,
                  single: SingleInstance | None = None, owner_sched=None, card_sched=None,
-                 today_line: Callable[[], str | None] | None = None, squad_sched=None):
+                 today_line: Callable[[], str | None] | None = None, squad_sched=None, track_sched=None):
         super().__init__()
         self._today_line = today_line   # 메뉴를 열 때마다 부르는 오늘 전적 글(109 J10) - None 을 돌려주면 줄을 숨긴다
         self.app = app
@@ -247,6 +247,7 @@ class AppShell(QObject):
         self.owner_sched = owner_sched   # 구단주 분포 예약(49단계) — 랭킹 수집 예약처럼 창 밖에서 산다
         self.card_sched = card_sched     # 카드 정보 자동 채우기 예약(51단계) — 같은 식
         self.squad_sched = squad_sched   # 같은 OVR 비교 자료 예약(122) — 같은 식
+        self.track_sched = track_sched   # 따라가기 1시간 기록 예약(137) — 같은 식 · 게임 멈춤(on_game_changed)에는 일부러 안 잇는다(U4)
         if squad_sched is not None and sched is not None:
             sched.outcome.connect(squad_sched.on_rank_outcome)   # 수집 회차가 끝나면 바로 — 창이 없어도(--tray)
         if squad_sched is not None and card_sched is not None:   # 카드 줄의 둘째 몫이 같은 OVR 비교 자료다(122 W5)
@@ -292,6 +293,8 @@ class AppShell(QObject):
             win.attach_card_sched(self.card_sched)
         if self.squad_sched is not None:
             win.attach_squad_sched(self.squad_sched)
+        if self.track_sched is not None:
+            win.attach_track_sched(self.track_sched)
 
     def start(self, tray_mode: bool = False) -> None:
         """tray_mode(--tray): 트레이가 아직 없으면(부팅 직후) TRAY_WAIT_S 까지 다시 보고, 끝내 없으면 창을 활성화하지 않고
@@ -306,6 +309,8 @@ class AppShell(QObject):
             self.card_sched.start()
         if self.squad_sched is not None:
             self.squad_sched.start()
+        if self.track_sched is not None:
+            self.track_sched.start()   # 첫 틱은 TRACK_FIRST_S 뒤(U1 — 켤 때 넥슨 요청 0)
         if config.UPDATE_CHECK:
             self._update_timer.start()
 
@@ -371,10 +376,13 @@ class AppShell(QObject):
         return self.window is not None and self.window.isVisible() and not self.window.isMinimized()
 
     def should_hide(self) -> bool:
-        """D1 — 트레이가 있고, 수집이 실제로 돌 수 있거나(토글·웹 데이터) 자동 실행이 켜져 있을 때만 X 가 숨긴다."""
+        """D1 — 트레이가 있고, 수집이 실제로 돌 수 있거나(토글·웹 데이터) 자동 실행이 켜져 있을 때만 X 가 숨긴다.
+        1시간 기록(137)도 수집과 같다 — 앱이 켜져 있는 동안만 기록하므로 X 로 꺼지면 그 시간이 빈다(M11)."""
         if self.tray is None or not self.tray.isVisible():
             return False
         if config.RANK_COLLECT and config.WEB_DATA:
+            return True
+        if config.track_hourly_allowed():
             return True
         try:
             return autostart.is_enabled()
@@ -486,6 +494,8 @@ class AppShell(QObject):
             left += self.card_sched.shutdown(fast=fast) or []    # 한 요청 = 한 트랜잭션 — 다음 실행이 날짜 열로 이어 받는다
         if self.squad_sched is not None:
             left += self.squad_sched.shutdown(fast=fast) or []   # 한 명 = 한 트랜잭션 — 다음 실행이 이어 받는다
+        if self.track_sched is not None:
+            left += self.track_sched.shutdown(fast=fast) or []   # 계정 하나 = 한 트랜잭션 — 다음 실행이 같은 시간 재시도로 잇는다
         if fast:
             finish_threads(left, config.FAST_QUIT_WAIT_S * 1000)
         if self.tray is not None:

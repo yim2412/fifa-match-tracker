@@ -76,6 +76,7 @@ import tactic_codes
 import tactics
 import teamcolor
 import theme as T
+import trackhourly
 import tradecollect
 import trait_codes
 import traitcollect
@@ -3164,7 +3165,9 @@ class GameWatch(QObject):
 
 
 def on_game_changed(shell, on: bool) -> None:
-    """게임이 켜졌다 → 도는 자동 요청을 멈춘다(각자 이어 받게 돼 있다). 꺼졌다 → 미룬 것을 다시 본다."""
+    """게임이 켜졌다 → 도는 자동 요청을 멈춘다(각자 이어 받게 돼 있다). 꺼졌다 → 미룬 것을 다시 본다.
+    1시간 기록 예약(shell.track_sched)은 **일부러 뺀다** — 게임 중에도 받는다(137 U4 · 사용자 결정 · 요청이 작아서).
+    11-06 강제 종료 뒤 처음으로 게임 중에 넥슨에 묻는 길이니, 다시 강제 종료가 나면 이것부터 끈다(test_track_hourly_runs_during_game)."""
     for s in (shell.sched, shell.owner_sched, shell.card_sched, shell.squad_sched):
         if s is not None:
             (s.pause if on else s.resume)()
@@ -3876,6 +3879,252 @@ class CardBackfillScheduler(QObject):
         return []
 
 
+def track_hourly_status_text(sched) -> str:
+    """[정보] 1시간 기록 상태 한 줄(보완 넷 ④ · M11) — 예약이 들고 있는 마지막 값만 읽는다(화면 스레드에서 fifa.db 를 안 연다)."""
+    t = notice.TRACK_HOURLY_TEXTS
+    if not config.TRACK_HOURLY_ON and config.TRACK_HOURLY_OFF == "blocked":
+        return t["off_blocked"]
+    if config.track_hourly_stale():
+        return t["stale"]
+    if not config.WEB_DATA:
+        return t["no_web"]
+    if not config.track_hourly_allowed():
+        return t["off"]
+    last = getattr(sched, "last", None)
+    st = getattr(sched, "status", None) or {}
+    if last is not None and last.state == "none":
+        return t["none"]
+    bits = []
+    if st.get("last_ref"):
+        bits.append("마지막 기록 " + basis_text(BASIS_NEXON, st["last_ref"]))
+    if st.get("total"):
+        bits.append(f"{int(st.get('total') or 0)}명 중 {int(st.get('ok') or 0)}명 받음")
+    for why, n in sorted((st.get("reasons") or {}).items()):
+        bits.append(f"{t.get('fail_' + why, why)} {int(n)}명")
+    state = st.get("state") or (last.state if last is not None else "")
+    head = " · ".join(bits) if bits else t["first"]
+    tail = t.get("state_" + state, "")
+    return " ".join(x for x in (head + ".", tail, t["while_on"]) if x)
+
+
+def confirm_track_hourly(parent) -> bool:
+    """1시간 기록을 켤 때 확인 창 — 이 창이 그 판(TRACK_HOURLY_NOTICE_VERSION)의 동의다(U6 · U7 · R12). 테스트가 바꿔 끼운다."""
+    box = QMessageBox(parent)
+    box.setWindowTitle("따라가기 1시간 기록")
+    box.setTextFormat(Qt.TextFormat.RichText)
+    box.setText(notice.TRACK_HOURLY_CONFIRM_HTML)
+    ok = box.addButton("켜기", QMessageBox.ButtonRole.AcceptRole)
+    cancel = box.addButton("취소", QMessageBox.ButtonRole.RejectRole)
+    box.setDefaultButton(cancel)
+    box.exec()
+    return box.clickedButton() is ok
+
+
+def confirm_track_clear(parent) -> bool:
+    """[기록 지우기] 확인 — 따라가기 명단은 그대로 둔다는 말과 같이. 테스트가 바꿔 끼운다."""
+    rc = QMessageBox.question(parent, "1시간 기록 지우기", notice.TRACK_HOURLY_TEXTS["clear_ask"],
+                              QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
+    return rc == QMessageBox.StandardButton.Yes
+
+
+def _season_notice_pair():
+    """settings season/end·start(릴리스 공지) → (종료일, 시작일) 또는 None. 작업 스레드에서도 부른다(QSettings 새로 연다)."""
+    try:
+        s = QSettings(str(config.SETTINGS_PATH), QSettings.Format.IniFormat)
+        return date.fromisoformat(str(s.value("season/end"))), date.fromisoformat(str(s.value("season/start")))
+    except (TypeError, ValueError):
+        return None
+
+
+class TrackHourlyLoader(Worker):
+    """1시간 기록(137) 한 틱 — 처리한 기준 시각을 읽어 확인할 때가 아니면 요청 0 으로 끝(`trackhourly.probe`). 따라가기 0명이면 확인도
+    안 한다(요청 0 · 2회차). 그 밖엔 시즌표를 새로 받고(7회차 M1 · 하루 TTL) 한 바퀴. 끝에 [정보] 상태 재료를 같이 싣는다(M11 —
+    화면 스레드가 fifa.db 를 읽지 않게). 막힘이 이어졌는지(`should_turn_off`)도 여기서 재고, .env 쓰기는 예약(화면 스레드)이 한다(N7)."""
+    WRITES = frozenset({STORE_FIFA})
+    done = Signal(object)   # trackhourly.RunResult (+ status · turn_off 속성)
+
+    def __init__(self, now: datetime):
+        super().__init__()
+        self._now = now
+        self._stop = threading.Event()
+
+    def cancel(self) -> None:
+        self._stop.set()
+
+    def run(self) -> None:
+        res = trackhourly.RunResult(state="idle")
+        status, turn_off = None, False
+        try:
+            conn = store.open_db(config.DB_PATH)
+            try:
+                if not self._stop.is_set() and trackhourly.probe(self._now, trackhourly.load_ref_state(conn)):
+                    tracked = trackhourly.load_tracked(conn)
+                    if not tracked:
+                        res = trackhourly.RunResult(state="none")
+                    else:
+                        ends = rankcollect.load_season_ends(config.DB_PATH, refresh=True)
+                        res = trackhourly.run(conn, tracked, self._now, ends=ends,
+                                              planned_end=trackhourly.planned_end(_season_notice_pair(), ends),
+                                              sleep=self._stop.wait, cancel=self._stop.is_set)
+                        if res.state == "blocked":
+                            turn_off = trackhourly.should_turn_off(conn, config.TRACK_HOURLY_AT)
+                status = trackhourly.load_status(conn)
+            finally:
+                conn.close()
+        except Exception as e:  # noqa: BLE001 — DB 를 못 여는 등. 다음 틱이 다시 본다
+            res = trackhourly.RunResult(state="error", reason=type(e).__name__)
+        res.status, res.turn_off = status, turn_off
+        self.done.emit(res)
+
+
+class TrackHourlyClear(Worker):
+    """[기록 지우기](U8) — 두 표와 상태 키(`trackhourly.clear`). 받기 스레드가 멈춘 뒤에만 띄운다(예약이 차례를 지킨다)."""
+    WRITES = frozenset({STORE_FIFA})
+    done = Signal(bool)
+
+    def run(self) -> None:
+        ok = True
+        try:
+            conn = store.open_db(config.DB_PATH)
+            try:
+                trackhourly.clear(conn)
+            finally:
+                conn.close()
+        except sqlite3.Error:
+            ok = False
+        self.done.emit(ok)
+
+
+class TrackHourlyScheduler(QObject):
+    """따라가기 1시간 기록 예약(137 조각 ②) — 셸 수명(tray.AppShell 이 쥔다): --tray 로 창 없이도 돈다.
+    TRACK_TICK_S 마다 tick = sync(start=True): .env 를 디스크에서 다시 읽어(read_track_hourly) 켜져 있으면 한 틱 로더.
+    첫 틱은 켜고 TRACK_FIRST_S 뒤(U1 — 켤 때 넥슨 요청 0). 잠자기에서 깨면 다음 틱이 지금 시간 몫만(U2 — 지난 시간은 넥슨이 안 준다).
+    **게임 중에도 돈다**(U4 · 사용자 결정 — `on_game_changed` 에 일부러 잇지 않는다). 11-06 처럼 게임이 강제 종료되면 이것부터 의심한다.
+    랭킹 수집 예약과 엮지 않는다 — 요청을 차례로 + 간격으로 보내 web_get 동시 칸을 하나만 쓴다."""
+
+    finished = Signal(object)     # trackhourly.RunResult — 창이 [정보] 상태 줄을 다시(그래프 갱신은 조각 ③)
+    switched_off = Signal(str)    # 스스로 껐다 — 사유(blocked)
+    cleared = Signal(bool)        # [기록 지우기] 끝 — 지웠나
+
+    def __init__(self, parent=None, now_fn=datetime.now):
+        super().__init__(parent)
+        self._now = now_fn
+        self._timer = QTimer(self)
+        self._timer.setInterval(config.TRACK_TICK_S * 1000)
+        self._timer.timeout.connect(self.tick)
+        self._first = QTimer(self)
+        self._first.setSingleShot(True)
+        self._first.setInterval(config.TRACK_FIRST_S * 1000)
+        self._first.timeout.connect(self.tick)
+        self.loader: TrackHourlyLoader | None = None
+        self._clearer: TrackHourlyClear | None = None
+        self._clear_wanted = False
+        self._quitting = False
+        self.last = None      # 마지막으로 실제로 확인한 바퀴(RunResult — 확인할 때가 아니던 틱 "idle" 은 안 덮는다)
+        self.status = None    # trackhourly.load_status 값 — [정보] 줄 재료(M11 · 켤 때도 보이게 DB 에 둔 것)
+
+    def running(self) -> bool:
+        return self.loader is not None and self.loader.isRunning()
+
+    def clearing(self) -> bool:
+        return self._clear_wanted or (self._clearer is not None and self._clearer.isRunning())
+
+    def start(self) -> None:
+        self._timer.start()
+        self._first.start()
+
+    def tick(self) -> None:
+        if not self._quitting and not CLEARING:   # 지우는 중엔 다음 틱에(57 K9)
+            self.sync(start=True)
+
+    def sync(self, start: bool = False) -> None:
+        """설정이 바뀌었다(토글 · 웹 데이터 · 동의) — 꺼졌으면 도는 바퀴를 끊는다. start 면 켜져 있을 때 로더를 띄운다.
+        게임은 보지 않는다(U4)."""
+        on = config.read_track_hourly()
+        if on is None:
+            return   # .env 를 못 읽었다 — 모르는 상태
+        if self.running():
+            if not on:
+                self.loader.cancel()
+            return
+        if start and on and not self._quitting and not self.clearing():
+            w = TrackHourlyLoader(self._now())
+            w.done.connect(self._on_done)
+            w.finished.connect(self._on_thread_end)
+            self.loader = w
+            w.start()
+
+    def _on_done(self, res) -> None:
+        if getattr(res, "status", None) is not None:
+            self.status = res.status
+        if getattr(res, "state", "idle") != "idle":
+            self.last = res
+        if getattr(res, "turn_off", False) and not self._quitting and config.TRACK_HOURLY_ON:
+            try:
+                config.set_track_hourly(False, "blocked")
+            except OSError:
+                pass   # .env 를 못 썼다 — 켜진 채, 다음 바퀴 끝에 다시
+            else:
+                self.switched_off.emit("blocked")
+        self.finished.emit(res)
+
+    def _on_thread_end(self) -> None:
+        if self._clear_wanted:
+            self._start_clear()
+
+    def request_clear(self) -> None:
+        """[기록 지우기] — 도는 바퀴가 있으면 멈추고 그 스레드가 끝난 뒤에 지운다(같은 줄을 쓰는 중에 지우지 않게). 토글은 그대로."""
+        if self._quitting:
+            return
+        self._clear_wanted = True
+        if self.running():
+            self.loader.cancel()
+        else:
+            self._start_clear()
+
+    def _start_clear(self) -> None:
+        self._clear_wanted = False
+        if self._clearer is not None and self._clearer.isRunning():
+            return
+        w = TrackHourlyClear()
+        w.done.connect(self._on_cleared)
+        self._clearer = w
+        w.start()
+        if w.blocked:              # 저장 공간 지우기 중 — 신호가 안 온다. 그쪽이 끝난 뒤 다시 누르게
+            self.cleared.emit(False)
+
+    def _on_cleared(self, ok: bool) -> None:
+        if ok:
+            self.last = self.status = None
+        self.cleared.emit(ok)
+
+    def halt_for_delete(self) -> None:
+        """[저장 공간] 이 fifa.db 를 바꿔 끼우기 전에 — 멈춤 요청만(기다리기는 지우기 작업 스레드가)."""
+        if self.running():
+            self.loader.cancel()
+
+    def forget(self) -> None:
+        """fifa.db 를 통째로 바꿔 끼웠다(전체 지우기 · 복원) — 쥔 상태 줄 재료를 버린다(N17). 다음 틱이 새 DB 에서 다시 읽는다."""
+        self.last = self.status = None
+
+    def shutdown(self, fast: bool = False) -> list:
+        """끝낼 때(quit_app) — 요청 사이에서 멈춘다. 계정 하나가 한 트랜잭션이라 반쪽이 안 남는다(다음 실행이 같은 시간 재시도로 잇는다)."""
+        self._quitting = True
+        self._timer.stop()
+        self._first.stop()
+        left = []
+        for w in (self.loader, self._clearer):
+            if w is None or not w.isRunning():
+                continue
+            if isinstance(w, TrackHourlyLoader):
+                w.cancel()
+            if fast:
+                left.append(w)
+            else:
+                w.wait(config.RANK_PAGE_TIMEOUT_S * 1000 + 2000)
+        return left
+
+
 class MainWindow(QMainWindow):
     notes_changed = Signal()    # 109 — 내 메모·표시가 바뀌었다(열려 있는 경기 상세의 단추가 따라 바뀐다)
     # 57 K3 — 상대 정보 넷(팀컬러·구단가치는 상대의 **지금** 값 · 맞대결은 이 PC 저장분 · 상대 점수는 내 계정 경기만).
@@ -4098,6 +4347,7 @@ class MainWindow(QMainWindow):
         self._owner_sched: OwnerDistScheduler | None = None   # 구단주 분포 예약 — 같은 셸이 붙여 준다
         self._card_sched: CardBackfillScheduler | None = None  # 카드 정보 자동 채우기 예약 — 같은 셸이 붙여 준다
         self._squad_sched: SquadCmpScheduler | None = None     # 같은 OVR 비교 자료 예약(122) — 같은 셸이 붙여 준다
+        self._track_sched: TrackHourlyScheduler | None = None  # 따라가기 1시간 기록 예약(137) — 같은 셸이 붙여 준다
         self._maint_workers: list[RankMaintWorker] = []       # 예약이 없을 때만(테스트 창) — _maintain_rank
         self.shell = None          # tray.AppShell — 없으면(테스트) X 가 예전처럼 정리하고 닫는다
         self._quitting = False     # quit_app 이 세운다 — closeEvent 는 받기만
@@ -4559,6 +4809,17 @@ class MainWindow(QMainWindow):
         self._owner_sched = sched
         sched.switched_off.connect(self._on_owner_dist_off)
         sched.dist_changed.connect(self.refresh_owner_dist_views)   # 새 done 분포 — 칩·문장 다시(PyQt 7: _invalidate)
+
+    def attach_track_sched(self, sched: TrackHourlyScheduler) -> None:
+        """1시간 기록 예약(137)도 창 밖(tray.AppShell)에 산다. 창은 스스로 끈 알림만 받는다(그래프 다시 그리기는 조각 ③).
+        위험 문구 판이 올라 꺼진 것으로 보이면 창을 열 때 한 번 알린다(N13)."""
+        self._track_sched = sched
+        sched.switched_off.connect(self._on_track_hourly_off)
+        if config.track_hourly_stale():
+            self.statusBar().showMessage(notice.TRACK_HOURLY_TEXTS["stale"], 0)
+
+    def _on_track_hourly_off(self, reason: str) -> None:
+        self.statusBar().showMessage(notice.TRACK_HOURLY_TEXTS.get("off_" + reason, reason), 0)
 
     def attach_squad_sched(self, sched: SquadCmpScheduler) -> None:
         """같은 OVR 비교 자료 예약(122)도 창 밖(tray.AppShell)에 산다. 창은 끄는 길을 알려 주고(_sync_squad_cmp) 알림만 받는다."""
@@ -17422,7 +17683,7 @@ class MainWindow(QMainWindow):
         if tracked:
             b.setText("따라가기 그만")
             b.setEnabled(True)
-            b.setToolTip("하루 한 번 기록을 그만 둡니다. 이미 쌓인 점은 남습니다")
+            b.setToolTip("하루 기록과 1시간 기록을 그만 둡니다. 이미 쌓인 점은 남습니다")
             return
         b.setText(f"이 구단주 ELO 따라가기 ({len(names)}/{config.ELO_TRACK_MAX})")
         full = len(names) >= config.ELO_TRACK_MAX
@@ -17432,7 +17693,8 @@ class MainWindow(QMainWindow):
         elif not config.track_allowed():
             b.setToolTip("이용 안내 동의가 필요합니다. 누르면 안내 창이 열립니다")
         else:
-            tip = "랭킹 수집이 켜져 있으면 하루 한 번 ELO·순위를 이어서 기록합니다(지울 때까지)"
+            tip = ("랭킹 수집이 켜져 있으면 하루 한 번, [정보] 에서 1시간 기록을 켜 두면 1시간마다 ELO·순위를 이어서 기록합니다"
+                   "(지울 때까지)")
             if self._rank is None or getattr(self._rank, "profile_sn", None) is None:
                 tip += ". 1만 위 안일 때만 하루 기록이 쌓입니다"
             b.setToolTip(tip)
@@ -18314,6 +18576,8 @@ class MainWindow(QMainWindow):
             self._dirty = set(self._renderers())   # 카드 정보·그림을 쓰는 화면 전부 — 보이는 것은 바로, 나머지는 열 때
             self._render_current_page()
         self.storage_cleared.emit(res)
+        if res.kind in ("all", "restore") and self._track_sched is not None:
+            self._track_sched.forget()   # 137 N17 — 바꿔 끼운 DB 의 상태 줄은 다음 틱이 읽는다
         if res.kind in ("cards", "all", "restore") and self._card_sched is not None:
             self._card_sched.sync()   # 토글이 켜져 있으면 다음 틱이 다시 채운다(지금 바로 띄우지 않는다)
         if res.kind == "all" or (res.kind == "restore" and res.state == "ok"):
@@ -19942,6 +20206,29 @@ class AboutDialog(QDialog):
         self.lb_card.setStyleSheet(f"color: {T.TEXT_DIM};")
         sv.addWidget(self.lb_card)
         self._refresh_card_row()
+        # 따라가기 1시간 기록(137) — 랭킹 수집과 따로 · 웹 데이터가 꺼지면 회색 · 켤 때 확인 창이 동의(U6 · U7) · 지우기는 토글 옆에 따로(U8)
+        track_row = QHBoxLayout()
+        self.chk_track = QCheckBox(notice.TRACK_HOURLY_CHECK)
+        self.chk_track.setToolTip(notice.TRACK_HOURLY_TEXTS["tip"])
+        self.chk_track.toggled.connect(self._on_track_toggled)
+        track_row.addWidget(self.chk_track)
+        self.btn_track_clear = QPushButton("기록 지우기")
+        self.btn_track_clear.setToolTip(notice.TRACK_HOURLY_TEXTS["clear_tip"])
+        self.btn_track_clear.clicked.connect(self._on_track_clear)
+        track_row.addWidget(self.btn_track_clear)
+        track_row.addStretch(1)
+        sv.addLayout(track_row)
+        self.lb_track = QLabel("")
+        self.lb_track.setTextFormat(Qt.TextFormat.PlainText)
+        self.lb_track.setWordWrap(True)
+        self.lb_track.setStyleSheet(f"color: {T.TEXT_DIM};")
+        sv.addWidget(self.lb_track)
+        self._refresh_track_row()
+        track = self._track_sched()
+        if track is not None:   # 창을 열어 둔 동안 바퀴·지우기가 끝나면 줄을 다시 — 닫을 때 끊는다(예약은 셸 수명)
+            track.finished.connect(self._on_track_round)
+            track.cleared.connect(self._on_track_cleared)
+            self.finished.connect(lambda _r: self._drop_track_signals(track))
         card_round = getattr(getattr(self.parent(), "_card_sched", None), "finished", None)
         if card_round is not None:   # 창을 열어 둔 동안 바퀴가 끝나면 줄을 다시 — 닫을 때 끊는다(예약은 셸 수명)
             card_round.connect(self._on_card_round)
@@ -19965,7 +20252,8 @@ class AboutDialog(QDialog):
         if config.DEMO:
             # 둘러보기(96 O2) — 켜는 길은 숨긴다(눌러도 config._save_env 가 막지만 누를 것을 보이지 않는다) · 오류 알리기·연결 점검도
             for wd in (self.chk_web, self.chk_rank, self.lb_rank, self.chk_owner, self.lb_owner, self.chk_squad,
-                       self.lb_squad, self.chk_card, self.lb_card, self.chk_auto, self.btn_issue):
+                       self.lb_squad, self.chk_card, self.lb_card, self.chk_track, self.btn_track_clear, self.lb_track,
+                       self.chk_auto, self.btn_issue):
                 wd.setVisible(False)
             self.btn_check.setEnabled(False)
             self.btn_check.setToolTip("둘러보기에서는 넥슨에 묻지 않습니다")
@@ -20126,6 +20414,61 @@ class AboutDialog(QDialog):
             "카드 정보 자동 채우기를 껐습니다. 받아 둔 카드 정보는 남깁니다.")
         self._refresh_card_row()
 
+    def _track_sched(self):
+        return getattr(self.parent(), "_track_sched", None)
+
+    def _refresh_track_row(self) -> None:
+        on = config.track_hourly_allowed()
+        self.chk_track.blockSignals(True)
+        self.chk_track.setChecked(on)
+        self.chk_track.blockSignals(False)
+        self.chk_track.setEnabled(config.WEB_DATA)
+        sched = self._track_sched()
+        self.btn_track_clear.setEnabled(not (sched is not None and sched.clearing()))
+        self.lb_track.setText(track_hourly_status_text(sched))
+
+    def _on_track_round(self, _res) -> None:
+        self._refresh_track_row()
+
+    def _drop_track_signals(self, sched) -> None:
+        for sig, slot in ((sched.finished, self._on_track_round), (sched.cleared, self._on_track_cleared)):
+            try:
+                sig.disconnect(slot)
+            except (TypeError, RuntimeError):
+                pass
+
+    def _on_track_toggled(self, on: bool) -> None:
+        if on and not config.WEB_DATA:
+            self._refresh_track_row()
+            return
+        if on and not confirm_track_hourly(self):
+            self.lb_msg.setText(notice.TRACK_HOURLY_TEXTS["declined"])
+            self._refresh_track_row()
+            return
+        try:
+            config.set_track_hourly(on)   # 켜기 = 지금 판 번호와 켠 시각(R12) · 끄기 = 빈 값(기록은 남김 · U8)
+        except OSError as e:
+            self.lb_msg.setText(f"저장하지 못했습니다: {e}")
+            self._refresh_track_row()
+            return
+        sched = self._track_sched()
+        if sched is not None:
+            sched.sync(start=on)   # 켜면 바로 한 번 확인, 끄면 도는 바퀴를 끊는다
+        self.lb_msg.setText(notice.TRACK_HOURLY_TEXTS["turned_on" if on else "turned_off"])
+        self._refresh_track_row()
+
+    def _on_track_clear(self) -> None:
+        sched = self._track_sched()
+        if sched is None or not confirm_track_clear(self):
+            return
+        self.btn_track_clear.setEnabled(False)
+        self.lb_msg.setText(notice.TRACK_HOURLY_TEXTS["clearing"])
+        sched.request_clear()
+
+    def _on_track_cleared(self, ok: bool) -> None:
+        self.lb_msg.setText(notice.TRACK_HOURLY_TEXTS["cleared" if ok else "clear_failed"])
+        self._refresh_track_row()
+
     def _sync_pick(self) -> None:
         """수집이 꺼졌으면 랭커 픽 데이터를 지운다(E12) — 메인 창의 한 함수로(로더를 먼저 멈춘다)."""
         sync = getattr(self.parent(), "sync_ranker_pick_data", None)
@@ -20151,6 +20494,10 @@ class AboutDialog(QDialog):
                             "껐습니다. 다음 조회부터 넥슨 홈페이지를 읽지 않습니다.")
         self._refresh_owner_row()
         self._refresh_card_row()   # 끄면 카드 정보 자동 채우기도 꺼졌다(set_web_data) — 예약은 _sync_pick 이 멈췄다
+        track = self._track_sched()
+        if track is not None:
+            track.sync()   # 1시간 기록은 토글 값을 그대로 둔다(다시 켜면 이어짐) — 끄면 도는 바퀴만 멈춘다(2회차 진입점 표)
+        self._refresh_track_row()
         start = getattr(self.parent(), "start_visible_api_loader", None)
         if on and start is not None:
             start()   # 121 — 뒤에 열려 있는 [스펙업 순서] 가 바로 받는다(끄면 로더가 요청 사이에서 스스로 멈춘다)
@@ -20831,7 +21178,7 @@ def main(argv: list[str] | None = None) -> int:
     # 트레이에서 [열기] 를 눌렀는데 창이 아직 없으면(--tray 로 동의 전에 켬) 그때 안내·키 창부터
     shell = tray.AppShell(app, open_window=lambda: _open_window(shell, from_tray=True),
                           sched=RankCollectScheduler(), single=single, owner_sched=OwnerDistScheduler(),
-                          card_sched=CardBackfillScheduler(), squad_sched=SquadCmpScheduler(),
+                          card_sched=CardBackfillScheduler(), squad_sched=SquadCmpScheduler(), track_sched=TrackHourlyScheduler(),
                           today_line=today_line)
     watch.changed.connect(lambda on: on_game_changed(shell, on))
     if tray_mode:

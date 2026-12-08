@@ -537,6 +537,9 @@
 - Sonnet 이 계획과 다르게 한 것(받아들임): `RankerInfo.ref_time` 추가(N5 에 필요 · 하위 호환) · 403·429 를 `RankBlocked` 로 올리는 감싸개 · `track_hourly_block` 을 `store.card_block_kinds` 에(같은 IP 의 다른 웹 길도 그날 같이 쉼 · M3) · 계정 검색 기준 시각이 1쪽보다 늦어도 실패.
 - **조각 ② 로 넘기는 것**: [기록 지우기] 는 `trackseason.clear` 에 더해 `track_hourly_ref`·`track_hourly_status`·`track_nick_day:*` 키를 지웁니다(N6·N15 — 지운 뒤 이번 시간 기준 시각은 남겨 바로 다시 생기지 않게) · 시즌표 새로 받기(7회차 M1)는 예약의 작업 스레드가 `rankcollect.load_season_ends(refresh=True)` 로 `ends` 를 넘깁니다 · `should_turn_off` 로 끄는 .env 쓰기는 화면 스레드(N7).
 
+**조각 ② 진행 (12-08)** — 예약 `app_main.TrackHourlyScheduler`(셸 수명 · 10분 틱 · 첫 틱 2분 · 로더 `TrackHourlyLoader` · 지우기 `TrackHourlyClear`) · 토글 `config.TRACK_HOURLY_ON`(동의한 판 번호 · R12)·`_AT`·`_OFF` · [정보] 토글과 [기록 지우기] · 확인 창 `confirm_track_hourly`(U6·U7) · 안내 21(`notice.TRACK_HOURLY_*` · 웹 데이터 절 끝 · `CHANGES` 21) · 트레이 X 숨김(`should_hide`) · 랭킹 수집 지우기가 명단을 남기는 판정은 `store.clear_elo` 한 곳(R13 · 미룬 길은 누른 때 값 N10) · 복원·전체 지우기 뒤 상태 줄 버림(`forget` · N17). 테스트 `tests/test_track_sched.py` 새 파일(가짜 로더) · `test_trackhourly.py` 에 멈춤·지우기·공지 끝 시각·명단 남기기.
+- 넘긴 것(조각 ③): 바퀴가 끝난 뒤 그래프 갱신(가벼운 로더 · N1) · `_elo_note`·`_day_hour_switch` 낡은 문구(M8 나머지).
+
 **12-08 정한 것 (사용자 "추천대로 하자")**
 
 | | 정한 것 | 까닭 |

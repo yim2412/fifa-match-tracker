@@ -697,6 +697,150 @@ def test_load_tracked_reads_elo_track():
     assert th.load_tracked(c) == [{"ouid": "a", "nickname": "A", "profile_sn": 11}]
 
 
+# ── 조각 ② 가 쓰는 것: 멈춤 · 기록 지우기 · 공지 끝 시각 · 상태 줄 재료 ─────────────
+
+def test_cancel_before_first_request_sends_nothing():
+    c = _db()
+    _track(c, "a", "A", 11)
+    w = World()
+    res = _go(c, w, cancel=lambda: True)
+    assert res.state == "cancelled", f"멈춤이 상태로 안 왔다: {res.state}"
+    assert w.pages_asked == [] and w.persons_asked == [], "멈췄는데 요청을 보냈다"
+    assert c.execute("SELECT COUNT(*) FROM api_budget").fetchone()[0] == 0, "멈췄는데 하루 계수를 썼다"
+
+
+def test_cancel_during_gap_stops_before_next_request():
+    c = _db()
+    _track(c, "a", "A", 11)
+    w = World()
+    w.add("A", 11)
+    flag = []
+    res = _go(c, w, sleep=lambda s: flag.append(s), cancel=lambda: bool(flag))
+    assert res.state == "cancelled", f"간격 중 멈춤이 상태로 안 왔다: {res.state}"
+    assert len(w.pages_asked) == 1 and w.persons_asked == [], f"간격 뒤에도 보냈다: {w.pages_asked} {w.persons_asked}"
+
+
+def _seed_full(c):
+    _track(c, "a", "A", 11)
+    w = World()
+    w.add("A", 11)
+    assert _go(c, w).wrote
+    c.execute("INSERT OR REPLACE INTO trade_state (key, value) VALUES (?, '2026-12-09')", (th.NICK_DAY_PREFIX + "a",))
+    c.commit()
+    return w
+
+
+def test_clear_wipes_records_and_keys_but_keeps_list_and_this_hour():
+    c = _db()
+    _seed_full(c)
+    assert _n(c) and _n(c, "elo_cut_hourly") and th.load_status(c) is not None
+    th.clear(c)
+    assert _n(c) == 0 and _n(c, "elo_cut_hourly") == 0, "두 표를 안 지웠다"
+    keys = {k for (k,) in c.execute("SELECT key FROM trade_state")}
+    assert th.STATUS_KEY not in keys, "상태 줄 키가 남았다(N6)"
+    assert not any(k.startswith(th.NICK_DAY_PREFIX) for k in keys), "닉네임 확인 날이 남았다"
+    assert not any(k.startswith("track_season") for k in keys), "시즌 신호 키가 남았다(M3)"
+    st = th.load_ref_state(c)
+    assert st and st["ref"] == REF, "이번 시간 기준 시각을 지웠다 — 지운 뒤 같은 시간 몫이 바로 다시 생긴다(N15)"
+    assert st["round"] >= th.MAX_ROUNDS and st["failed"] == [], "재시도가 남아 같은 시간을 다시 받는다"
+    assert not th.probe(NOW, st), "지운 직후 틱이 같은 시간을 다시 확인한다"
+    assert th.load_tracked(c), "따라가기 명단까지 지웠다(U8)"
+
+
+def test_clear_then_next_hour_writes_again_as_first_record():
+    c = _db()
+    _seed_full(c)
+    th.clear(c)
+    w = World(ref="2026-12-09T06:00:00")
+    w.add("A", 11, ref="2026-12-09T06:00:00")
+    res = _go(c, w, now=datetime(2026, 12, 9, 6, 55))
+    assert res.wrote and _n(c) == 1, f"지운 뒤 다음 시간이 안 쌓인다: {res.state}"
+
+
+def test_clear_without_any_record_is_fine():
+    c = _db()
+    th.clear(c)
+    assert th.load_ref_state(c) is None
+
+
+def test_planned_end_uses_notice_only_when_it_matches_the_table():
+    from datetime import date
+    n = (date(2026, 12, 24), date(2026, 11, 26))
+    assert th.planned_end(None, ["2026-11-26"]) is None, "공지가 없으면 대기 창을 두면 안 된다(N12)"
+    want = f"2026-12-24T{config.SEASON_CUTOFF_H:02d}:00:00"
+    assert th.planned_end(n, ["2026-10-29", "2026-11-26"]) == want, "시즌표와 맞는 공지를 버렸다"
+    assert th.planned_end(n, []) == want, "시즌표가 없으면 공지를 믿는다"
+    assert th.planned_end(n, ["2026-11-20"]) == want, "시즌표가 늦으면 공지를 믿는다"
+    assert th.planned_end(n, ["2026-11-26", "2026-12-24"]) is None, "끝난 시즌의 옛 공지를 썼다"
+    assert th.planned_end(n, ["엉터리"]) == want
+
+
+def test_load_status_broken_or_missing_is_none():
+    c = _db()
+    assert th.load_status(c) is None
+    c.execute("INSERT INTO trade_state (key, value) VALUES (?, '{깨짐')", (th.STATUS_KEY,))
+    assert th.load_status(c) is None
+    c.execute("UPDATE trade_state SET value = '[1]' WHERE key = ?", (th.STATUS_KEY,))
+    assert th.load_status(c) is None
+
+
+def _two_tracked():
+    c = _db()
+    _track(c, "a", "A", 11)
+    _track(c, "b", "B", 12)
+    return c
+
+
+def test_clear_elo_keeps_track_list_only_when_hourly_on():
+    for on, kept in (("1", True), ("", False)):
+        c = _two_tracked()
+        with cfg(TRACK_HOURLY_ON=on):
+            store.clear_elo(c, None)
+        n = c.execute("SELECT COUNT(*) FROM elo_track").fetchone()[0]
+        assert (n == 2) == kept, f"토글 {on!r} 인데 명단 {n}줄 (R13)"
+        c2 = _two_tracked()
+        with cfg(TRACK_HOURLY_ON=on):
+            store.clear_elo(c2, "a")
+        n = c2.execute("SELECT COUNT(*) FROM elo_track").fetchone()[0]
+        assert n == (2 if kept else 1), f"keep_ouid 길: 토글 {on!r} 인데 명단 {n}줄"
+
+
+def _marker_db():
+    from pathlib import Path as _P
+    d = _P(tempfile.mkdtemp(prefix="trackclr-")) / "fifa.db"
+    c = store.open_db(d)
+    _track(c, "a", "A", 11)
+    c.close()
+    return d
+
+
+def _track_rows(d):
+    c = store.open_db(d)
+    try:
+        return c.execute("SELECT COUNT(*) FROM elo_track").fetchone()[0]
+    finally:
+        c.close()
+
+
+def test_deferred_clear_uses_the_toggle_at_press_time():
+    for at_press, later, kept in (("1", "", True), ("", "1", False)):
+        d = _marker_db()
+        with cfg(TRACK_HOURLY_ON=at_press):
+            store.mark_clear_elo(d, None)
+        with cfg(TRACK_HOURLY_ON=later):
+            assert store.clear_elo_pending(d)
+        n = _track_rows(d)
+        assert (n == 1) == kept, f"누른 때 {at_press!r} · 지울 때 {later!r} → 명단 {n}줄(N10 — 누른 때 값이어야)"
+
+
+def test_old_one_line_marker_reads_as_toggle_off():
+    d = _marker_db()
+    store._clear_marker(d).write_text("", encoding="utf-8")   # 옛 버전이 남긴 한 줄 표시
+    with cfg(TRACK_HOURLY_ON="1"):
+        assert store.clear_elo_pending(d)
+    assert _track_rows(d) == 0, "옛 표시를 켜짐으로 읽었다"
+
+
 def main() -> int:
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0

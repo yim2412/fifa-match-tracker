@@ -48,7 +48,7 @@ FAIL_STOP = "stopped"                 # 막힘·연결 끊김으로 바퀴가 �
 
 @dataclass
 class RunResult:
-    state: str = "ok"                 # ok · off · none · blocked · offline · cap · error · no_ref · same · wait
+    state: str = "ok"                 # ok · off · none · blocked · offline · cap · error · no_ref · same · wait · cancelled · idle
     ref: str | None = None            # 이번에 본 1쪽 기준 시각
     wrote: bool = False               # 줄을 적었나(컷이든 사람이든)
     reason: str = ""                  # 시즌 판정 사유(`trackseason.Decision.reason`)
@@ -142,15 +142,19 @@ class _Stop(Exception):
 class _Run:
     """한 바퀴의 요청 도우미 — 계수·간격·시각 기록·막힘 표시를 한곳에서(요청 직전에만 센다)."""
 
-    def __init__(self, conn, day, out, sleep, clock):
-        self.conn, self.day, self.out, self.sleep, self.clock = conn, day, out, sleep, clock
+    def __init__(self, conn, day, out, sleep, clock, cancel=lambda: False):
+        self.conn, self.day, self.out, self.sleep, self.clock, self.cancel = conn, day, out, sleep, clock, cancel
         self.sent = 0
 
     def call(self, kind: str, fn, *args):
+        if self.cancel():
+            raise _Stop("cancelled")          # 끄기·지우기·종료 — 요청 직전에만 본다(보낸 요청은 끝까지 · 게임은 멈춤 이유가 아니다 U4)
         if not store.budget_take(self.conn, self.day, KIND, config.TRACK_DAILY_CAP):
             raise _Stop("cap")
         if self.sent:
             self.sleep(config.TRACK_REQ_GAP_S)
+            if self.cancel():
+                raise _Stop("cancelled")
         self.sent += 1
         self.out.requests.append((kind, self.clock().isoformat(timespec="seconds")))
         try:
@@ -164,7 +168,7 @@ class _Run:
 
 def run(conn: sqlite3.Connection, tracked: list[dict], now: datetime, *, fetch_rows=None, fetch_person=None,
         fetch_nickname=None, planned_end: str | None = None, ends=(), sleep: Callable[[float], object] = time.sleep,
-        clock: Callable[[], datetime] = datetime.now) -> RunResult:
+        clock: Callable[[], datetime] = datetime.now, cancel: Callable[[], bool] = lambda: False) -> RunResult:
     """한 바퀴. `tracked` = [{ouid, nickname, profile_sn}] · `now` = 날짜(하루 계수) 기준 · `ends` = 시즌표의 끝난 시즌 종료일 ·
     `planned_end` = 공지된 이번 시즌 끝 예정 시각(`trackseason.end_at` 꼴). 예외는 올리지 않는다."""
     out = RunResult(total=len(tracked))
@@ -182,7 +186,7 @@ def run(conn: sqlite3.Connection, tracked: list[dict], now: datetime, *, fetch_r
     if store.budget_hit_429(conn, day, store.card_block_kinds()):
         out.state = "blocked"
         return out
-    r = _Run(conn, day, out, sleep, clock)
+    r = _Run(conn, day, out, sleep, clock, cancel)
     try:
         return _run(conn, tracked, now, r, out, fetch_rows, fetch_person, fetch_nickname, planned_end, ends)
     except _Stop as e:
@@ -386,4 +390,42 @@ def _save_status(conn, out: RunResult, now: datetime) -> None:
                                           "reasons": reasons})))
 
 
-__all__ = ["RunResult", "probe", "run", "should_turn_off", "load_tracked", "load_ref_state", "REF_KEY", "STATUS_KEY", "KIND"]
+def planned_end(notice, ends: list[str]) -> str | None:
+    """N12 — 공지된 이번 시즌 끝 예정 시각(`trackseason.end_at` 꼴). notice = (종료일, 시작일) 날짜 쌍 또는 None(settings
+    season/end·start). 시즌표의 지금 시즌 시작과 대조해(`predict.resolve_notice`) 버려지면 None — 추정으로는 대기 창을 두지 않는다."""
+    if notice is None:
+        return None
+    import predict
+    from datetime import date
+    try:
+        table_start = date.fromisoformat(str(max(ends))[:10]) if ends else None
+    except ValueError:
+        table_start = None
+    end, _ = predict.resolve_notice(notice, table_start)
+    return trackseason.end_at(end.isoformat()) if end else None
+
+
+def load_status(conn: sqlite3.Connection) -> dict | None:
+    """[정보] 상태 한 줄 재료(M11 — 켤 때도 보이게 저장한 것). 없거나 깨졌으면 None."""
+    row = conn.execute("SELECT value FROM trade_state WHERE key = ?", (STATUS_KEY,)).fetchone()
+    try:
+        v = json.loads(row[0]) if row else None
+    except (ValueError, TypeError):
+        return None
+    return v if isinstance(v, dict) else None
+
+
+def clear(conn: sqlite3.Connection) -> None:
+    """[기록 지우기](U8 · N6 · N15) — 두 표 · 신호 키 · 상태 줄 · 닉네임 확인 날. 처리한 기준 시각은 **남기되** 재시도를 비워,
+    지운 뒤 같은 시간 몫이 바로 다시 생기지 않게 한다(다음 기준 시각부터 새로 쌓인다). 따라가기 명단(elo_track)은 안 건드린다."""
+    trackseason.clear(conn)
+    conn.execute("DELETE FROM trade_state WHERE key = ?", (STATUS_KEY,))
+    conn.execute("DELETE FROM trade_state WHERE key LIKE ?", (NICK_DAY_PREFIX + "%",))
+    prev = load_ref_state(conn)
+    if prev:
+        _save_ref(conn, prev["ref"], MAX_ROUNDS, [], None)
+    conn.commit()
+
+
+__all__ = ["RunResult", "probe", "run", "should_turn_off", "load_tracked", "load_ref_state", "load_status", "clear", "planned_end",
+           "REF_KEY", "STATUS_KEY", "KIND"]
