@@ -588,6 +588,37 @@
 - 크기: 60일치 기록 파일이 수 MB 안쪽이라 무료 용량(5GB)에 부담이 없습니다. 실제 크기는 노트북 수집기 파일로 다시 잽니다.
 - 이용 안내: 기록 파일이 사용자 본인의 OneDrive(Microsoft 클라우드)에 놓인다는 문장을 넣고 안내 판을 올립니다. 따라가기 계정의 닉네임과 점수가 들어 있습니다.
 
+### 138 조각 ② 설계 (12-09 · 1판 · 사용자 "추천대로 진행하자")
+
+목표는 손으로 치던 `laptop_track.py --roster`·`--import` 를 메인 PC 앱이 알아서 하는 것입니다. 길은 SSH 하나이고, `.env` `FIFA_LAPTOP_HOST` 가 있을 때만 켜집니다(배포판 사용자에게는 보이지 않습니다). 노트북 쪽 수집기는 그대로 둡니다.
+
+| 파일 | 바꾸는 것 |
+|---|---|
+| 새 `trackshare.py` | `laptop_track.py` 에서 옮깁니다: `FORMAT`·`ROSTER_NAME`·`EXPORT_NAME`·`STALE_H` · `write_atomic` · `read_file` · `import_export` · `status_line` · 명단 만들기 `build_roster(conn, notice)`(DB 연결과 시즌 공지 쌍을 받습니다 · 지금은 경로를 받아 스스로 엽니다). 주고받는 길은 `SshLink(host, remote_dir)` 하나이고 하는 일은 `push_roster(dict)`·`pull_export() -> (dict \| None, 사유)` 둘입니다. 나중에 OneDrive 폴더 클래스를 같은 두 함수로 갈아 끼웁니다. 화면은 모릅니다 |
+| `SshLink` | `ssh`·`scp` 를 `subprocess.run` 으로 부릅니다. `-o BatchMode=yes -o ConnectTimeout=10` · 시간 제한 `LAPTOP_SSH_TIMEOUT_S` · 창 숨김(`CREATE_NO_WINDOW`) · `encoding="utf-8", errors="replace"`. 받기는 데이터 폴더의 임시 파일로 `scp` 한 뒤 `read_file` 합니다. 보내기는 임시 파일을 원격 `track_roster.json.tmp` 로 `scp` 한 뒤 `ssh` 로 `Move-Item -Force` 해서 바꿔 놓습니다(노트북이 반쯤 쓴 명단을 읽지 않게). `ssh.exe` 가 없으면(`FileNotFoundError`) 사유 "ssh 없음" 으로 돌려줍니다. 예외는 올리지 않습니다 |
+| `tools/laptop_track.py` | 옮긴 것을 `trackshare` 에서 가져다 씁니다. `--roster`·`--import`·`--status` 는 손으로 쓰는 길로 남깁니다. `DEPLOY_FILES` 에 `trackshare.py` 를 더합니다(`test_deploy_files_cover_imports` 가 잡습니다) |
+| `config.py` | `LAPTOP_HOST_VAR = "FIFA_LAPTOP_HOST"` · `read_laptop_host()`(디스크 `.env` 를 다시 읽습니다 · 비면 None) · `LAPTOP_REMOTE_DIR`(노트북 사용자 폴더 기준 · 지금 `LAPTOP_DIR` 값) · `LAPTOP_SYNC_S`(1800) · `LAPTOP_FIRST_S`(60) · `LAPTOP_SSH_TIMEOUT_S`(60) |
+| `app_main.py` `LaptopSyncLoader(Worker)` | `WRITES = {STORE_FIFA}`. 한 바퀴: ① fifa.db 에서 `build_roster` → 내용 해시가 `trade_state` `laptop_roster_hash` 와 다르면 보내고, 성공했을 때만 해시를 적습니다 ② 기록을 받아 `import_export`(한 트랜잭션) ③ 결과(보냈나 · 새 줄 수 · 상태 줄 글 · 사유)를 `done` 으로. 시즌 공지 쌍은 `_season_notice_pair()`(작업 스레드에서 불러도 됩니다) |
+| `app_main.py` `LaptopSyncScheduler(QObject)` | 셸 수명(`tray.AppShell` 에 `laptop_sched` · `--tray` 에서도 돕니다). 켠 뒤 `LAPTOP_FIRST_S`, 그 뒤 `LAPTOP_SYNC_S` 마다 `tick`. 틱마다 `read_laptop_host()` 를 다시 읽어 없으면 아무것도 안 합니다. 동시에 하나 · `CLEARING` 이면 다음 틱 · **게임 중엔 쉽니다**(`on_game_changed` 의 멈춤 목록에 넣습니다 · U1). `request_soon()` 은 [따라가기] 단추를 누른 뒤 10초 안에 한 번 더 돌게 합니다(명단 변화가 다음 30분을 기다리지 않게). 새 줄이 있으면 `synced` 신호 → 창이 `_load_elo(지금 계정)` 으로 그래프를 다시 읽습니다 |
+| [정보] | 1시간 기록 상태 줄(`lb_track`) 아래에 노트북 줄 하나(`lb_laptop` · 호스트가 없으면 숨김). 글은 `trackshare.status_line` 결과 앞에 "노트북:" · 연결 실패면 그 사유만 · **이 PC 의 1시간 기록 토글이 켜져 있으면 "이 PC 의 1시간 기록도 켜져 있습니다. 같은 집 IP 로 넥슨에 두 번 묻게 되니 꺼 주세요"** 를 덧붙입니다(자동으로 끄지 않습니다 · U2) |
+
+**정한 것(사용자 "추천대로")**
+- U1 게임 중에는 동기화도 쉽니다. 넥슨 요청은 아니지만 11-06 강제 종료 뒤라 조심하는 쪽입니다. 쉬는 동안 기록은 노트북에 쌓여 잃지 않습니다.
+- U2 이 PC 의 1시간 기록이 켜져 있으면 안내만 하고 끄지는 않습니다.
+- U3 SSH 실패·`ssh.exe` 없음은 상태 줄에만 적고 앱은 그대로 씁니다.
+
+**명단 변화를 잡는 길은 하나입니다.** 명단을 바꾸는 자리(단추 · `clear_elo` · 미룬 지우기 · 복원 · 저장 공간 지우기)마다 보내기를 잇지 않고, 바퀴마다 명단 해시를 견줍니다. 바꾸는 자리가 늘어도 빠지지 않습니다. 단추만 `request_soon` 으로 빨리 돌게 합니다.
+
+**덮어쓰기 규칙:** 가져오기는 지금 도구와 같이 노트북 값이 정본입니다(같은 계정·기준 시각이면 노트북 값으로 덮음 · `season_from` 소급을 따라오게). 메인 PC 에만 있는 줄은 지우지 않습니다.
+
+**테스트(새 `tests/test_trackshare.py` · 가짜 링크 · 네트워크 없음)**
+- 명단이 그대로면 안 보냄 · 바뀌면 보냄 · 보내기 실패면 해시를 안 적어 다음 바퀴에 다시 보냄 · 두 번 가져와도 한 번 · 모르는 형식 판 · 받기 실패에도 명단 보내기는 함.
+- `SshLink` 는 가짜 `subprocess.run` 으로 명령 줄을 잽니다(BatchMode · 시간 제한 · 임시 이름 → Move-Item 순서 · 창 숨김) · `FileNotFoundError` → 사유.
+- 화면 스모크: 호스트가 없으면 줄 숨김·틱이 요청 0 · 게임 켜짐이면 틱이 안 돎 · 단추 뒤 `request_soon` · `synced` 뒤 그래프 다시 읽기 · 토글 켜짐 안내 글.
+- 변이: 해시 비교 · 성공했을 때만 해시 적기 · 게임 멈춤 배선 · `request_soon` 배선 · `read_laptop_host` 없음 분기 · `Move-Item` 순서.
+
+**하지 않는 것:** 수집 전용 모드 · 자동 업데이트 · OneDrive 길 · 노트북 수집기 원격 다시 켜기(배포판 OneDrive 단계에서 다시 봅니다).
+
 ## 12-06 산출 기준 대조 (사용자 "추천대로 진행하자" · 계획만)
 
 산출 기준(산출 방법·용어 설명·10~11월 변경 67건)을 다시 읽고 10-13 대조표와 지금 코드를 맞춰 봤습니다. 계산식이 달라 고칠 것은 넷이고 나머지는 그대로 둡니다.
