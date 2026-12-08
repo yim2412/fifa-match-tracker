@@ -49,6 +49,8 @@ WEAK_ALLOW = {
     ("models.py", "is_weak", "min_n"): "판정 자신",
     ("cardviews.py", "price_index", "C6_MIN_CARDS"): "시세 관측 카드 장수 — 승률 표본 아님",
     ("cardviews.py", "price_index", "C6_GAP_MIN"): "두 관측 사이 날 수",
+    ("cardviews.py", "_kept", "C6_MIN_START_BP"): "카드 시세 하한(BP) — 표본 아님(12-09 C6 제외 규칙)",
+    ("cardviews.py", "price_index", "C6_WEEK_MIN_CARDS"): "한 주 막대의 시세 관측 카드 장수 — 승률 표본 아님(12-09)",
     ("teamcolor_calc.py", "active", "_UNKNOWN_MIN"): "같은 팀컬러를 가진 카드 장수 — 승률 표본 아님(113)",
     ("app_main.py", "_period_unit_now", "PERIOD_MIN_POINTS"): "그래프 점(묶음) 수 — 승률 표본 아님(77 A 칩 회색)",
     ("app_main.py", "_refresh_card_candidates", "CARD_NAME_MIN_CHARS"): "이름 칸 글자 수 — 표본 아님(83 자동완성)",

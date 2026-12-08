@@ -9049,8 +9049,8 @@ class MainWindow(QMainWindow):
     # ── 주간 시세 변화(68 C6) — [스쿼드·이적] 탭 ──
     PRICE_WEEK_VIEWS = ("많이 오른 카드", "많이 내린 카드")
     PRICE_WEEK_COLUMNS = ["선수", "강화", "직전 시세", "지금 시세", "변화", "날"]
-    PRICE_WEEK_TIP = ("날마다 그날 시세를 읽은 표본 카드가 직전 관측({lo}~{hi}일 전)보다 몇 % 변했는지의 중앙값입니다. "
-                      "날마다 다른 카드라 막대를 이어 누적으로 읽으면 안 됩니다.\n표본은 최근 내 경기·상대에 많이 나온 카드라 "
+    PRICE_WEEK_TIP = ("주마다(월요일부터) 그 주에 시세를 읽은 표본 카드가 직전 관측({lo}~{hi}일 전)보다 몇 % 변했는지의 중앙값입니다. "
+                      "주마다 다른 카드라 막대를 이어 누적으로 읽으면 안 됩니다.\n표본은 최근 내 경기·상대에 많이 나온 카드라 "
                       "지금 많이 쓰이는 카드 쪽으로 치우칠 수 있습니다.")
 
     def _build_price_week_tab(self) -> QWidget:
@@ -9097,9 +9097,9 @@ class MainWindow(QMainWindow):
                 ("collecting", idx.recent, config.C6_MIN_CARDS, idx.wait_days)))
         else:
             self._set_status(self.lb_price_week_note, notice.card_empty_text(state))
-        shown = idx.days if idx.ready else []
-        self.chart_price_week.set_data([f"{d:%m-%d}" for d, _m, _n in shown], [m for _d, m, _n in shown],
-                                       [f"{d:%m-%d} · 중앙값 {m:+.1f}% · {n:,}장" for d, m, n in shown])
+        shown = idx.weeks if idx.ready else []
+        self.chart_price_week.set_data([f"{d:%m-%d} 주" for d, _m, _n in shown], [m for _d, m, _n in shown],
+                                       [f"{d:%m-%d} 주 · 중앙값 {m:+.1f}% · {n:,}장" for d, m, n in shown])
         self._fill_price_moves()
 
     def _fill_price_moves(self) -> None:

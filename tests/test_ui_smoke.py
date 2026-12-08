@@ -17693,12 +17693,12 @@ def test_68_price_week_tab_ready_empty_and_colors():
         assert "구조가 바뀌어" in _win.lb_price_week_note.text(), _win.lb_price_week_note.text()
         _clear_card_prices()
         need = config.C6_MIN_CARDS
-        d0, d1, d2 = (today - timedelta(days=k) for k in (8, 1, 0))
+        d1, d2 = today - timedelta(days=7), today
         rows = []
-        for s in range(need):   # 어제 +10% · 오늘 −20%(다른 카드)
-            day = d1 if s % 2 else d2
-            rows += [(1000 + s, 3, (day - timedelta(days=7)).isoformat(), 1000, 2),
-                     (1000 + s, 3, day.isoformat(), 1100 if s % 2 else 800, 2)]
+        for s in range(need):   # 지난주 +10%(다른 카드) · 이번 주는 +10% 와 −20% 반반(중앙값 −5%) — 주마다 막대 하나(12-09)
+            rows += [(3000 + s, 3, (d1 - timedelta(days=7)).isoformat(), 1_000_000, 2), (3000 + s, 3, d1.isoformat(), 1_100_000, 2)]
+            rows += [(1000 + s, 3, (d2 - timedelta(days=7)).isoformat(), 1_000_000, 2),
+                     (1000 + s, 3, d2.isoformat(), 1_100_000 if s % 2 else 800_000, 2)]
         c = store.open_db(config.DB_PATH)
         try:
             store.save_card_price_days(c, rows + [(1, 3, (d2 - timedelta(days=7)).isoformat(), 5, 1),

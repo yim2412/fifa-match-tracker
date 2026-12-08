@@ -205,11 +205,14 @@ def test_c5_nearest_price_and_last_game():
     assert cv.value_breakdown(cv.squads_by_day([base], "me"), prices, date(2026, 10, 1), D2).game1 is None
 
 
-def _c6_rows(today, pairs, gap=7, base=1000, pct=10.0, start=0):
+B = 1_000_000   # C6 테스트의 기준 시세 — 10만 BP 제외 규칙에 안 걸리게(12-09)
+
+
+def _c6_rows(today, pairs, gap=7, base=B, pct=10.0, start=0, grade=1):
     rows = []
     for i in range(pairs):
         d0 = today - timedelta(days=gap)
-        rows += [(start + i, 1, d0.isoformat(), base), (start + i, 1, today.isoformat(), int(base * (1 + pct / 100)))]
+        rows += [(start + i, grade, d0.isoformat(), base), (start + i, grade, today.isoformat(), int(base * (1 + pct / 100)))]
     return rows
 
 
@@ -217,16 +220,60 @@ def test_c6_gap_rule_and_median():
     t = date(2026, 12, 10)
     rows = []
     for gap, s in ((6, 1), (7, 2), (10, 3), (11, 4)):
-        rows += [(s, 1, (t - timedelta(days=gap)).isoformat(), 1000), (s, 1, t.isoformat(), 1200)]
-    rows += [(5, 1, (t - timedelta(days=8)).isoformat(), None), (5, 1, t.isoformat(), 1500)]   # 매물 없음 → 안 씀
-    rows += [(6, 1, (t - timedelta(days=8)).isoformat(), 1000), (6, 1, t.isoformat(), 900)]
-    rows += [(6, 2, (t - timedelta(days=8)).isoformat(), 1000), (6, 2, t.isoformat(), 3000)]   # 다른 강화는 다른 쌍
+        rows += [(s, 1, (t - timedelta(days=gap)).isoformat(), B), (s, 1, t.isoformat(), B * 6 // 5)]
+    rows += [(5, 1, (t - timedelta(days=8)).isoformat(), None), (5, 1, t.isoformat(), B * 3 // 2)]   # 매물 없음 → 안 씀
+    rows += [(6, 1, (t - timedelta(days=8)).isoformat(), B), (6, 1, t.isoformat(), B * 9 // 10)]
+    rows += [(6, 2, (t - timedelta(days=8)).isoformat(), B), (6, 2, t.isoformat(), B * 3)]   # 다른 강화는 다른 쌍
     idx = cv.price_index(rows, t)
-    assert [n for _d, _m, n in idx.days] == [4], idx.days   # 7·10일(2·3) + 6번 두 강화 — 6·11일·매물 없음은 뺀다
-    assert abs(idx.days[0][1] - 20.0) < 1e-9, ("중앙값 — -10 · 20 · 20 · 200", idx.days)
-    assert [(m.spid, m.grade) for m in idx.up] == [(6, 2), (2, 1), (3, 1)], idx.up   # 같은 % 는 spid 순
+    assert idx.weeks == [], "주에 50장이 안 되면 막대를 안 그린다"
+    assert [(m.spid, m.grade) for m in idx.up] == [(6, 2), (2, 1), (3, 1)], idx.up   # 같은 % 는 spid 순 · 6·11일·매물 없음은 뺀다
     assert [(m.spid, m.grade) for m in idx.down] == [(6, 1)]
     assert not idx.ready and idx.recent == 4
+
+
+def test_c6_weeks_group_by_monday_and_median():
+    t = date(2026, 12, 9)                       # 수요일 — 그 주 월요일은 12-07
+    mon, sun = date(2026, 12, 7), date(2026, 12, 6)
+    n = config.C6_WEEK_MIN_CARDS
+    rows = (_c6_rows(mon, n // 2, pct=10) + _c6_rows(t, n - n // 2, pct=-20, start=1000)   # 월·수는 한 주
+            + _c6_rows(sun, n, pct=4, start=2000))                                       # 일요일은 앞 주
+    idx = cv.price_index(rows, t)
+    assert [w for w, _m, _n in idx.weeks] == [date(2026, 11, 30), mon], idx.weeks
+    assert [c for _w, _m, c in idx.weeks] == [n, n], idx.weeks
+    assert abs(idx.weeks[0][1] - 4.0) < 1e-6 and abs(idx.weeks[1][1] + 5.0) < 1e-6, idx.weeks   # 짝이 짝수면 가운데 둘 평균(+10 · −20 → −5)
+    # 50장에서 한 장 모자라면 그 주는 빠진다(경계 · 이상)
+    short = cv.price_index(_c6_rows(sun, n - 1, pct=4), t)
+    assert short.weeks == [], short.weeks
+
+
+def test_c6_exclusion_rules():
+    t = date(2026, 12, 10)
+    n = config.C6_WEEK_MIN_CARDS
+    good = _c6_rows(t, n, pct=1)                                               # +1% 짝 50개 — 기준
+    hi = _c6_rows(t, n, pct=80, start=1000, grade=config.C6_EXCLUDE_GRADE_FROM)  # 12강 +80%(싼 카드보다 커서 오른 표 맨 위)
+    below = _c6_rows(t, n, pct=-0.01, start=2000, grade=config.C6_EXCLUDE_GRADE_FROM - 1)  # 11강은 남는다
+    cheap = _c6_rows(t, 3 * n, pct=60, start=3000, base=config.C6_MIN_START_BP - 1)
+    edge = _c6_rows(t, 1, pct=1, start=4000, base=config.C6_MIN_START_BP)      # 딱 10만 BP 는 남는다
+    same = _c6_rows(t, 3 * n, pct=0, start=5000)
+    # 막지 않았으면 — 규칙을 끄고 세면 12강·싼 카드가 중앙값을 끌어올리고 값 같은 카드가 0 으로 끈다
+    old = (config.C6_EXCLUDE_GRADE_FROM, config.C6_MIN_START_BP, config.C6_DROP_SAME)
+    config.C6_EXCLUDE_GRADE_FROM, config.C6_MIN_START_BP, config.C6_DROP_SAME = 99, 0, False
+    try:
+        raw = cv.price_index(good + hi + cheap + same, t)
+    finally:
+        config.C6_EXCLUDE_GRADE_FROM, config.C6_MIN_START_BP, config.C6_DROP_SAME = old
+    assert raw.weeks[0][2] == 8 * n and raw.up[0].grade == config.C6_EXCLUDE_GRADE_FROM, (raw.weeks, raw.up[:1])
+    idx = cv.price_index(good + hi + below + cheap + edge + same, t)
+    assert idx.weeks[0][2] == 2 * n + 1, idx.weeks   # 기준 50 + 11강 50 + 딱 10만 BP 1
+    assert all(m.grade < config.C6_EXCLUDE_GRADE_FROM and m.before >= config.C6_MIN_START_BP and m.after != m.before
+               for m in idx.up + idx.down), idx.up
+    assert idx.recent == 2 * n + 1
+    # 기다림 계산에도 같은 규칙 — 12강 · 싼 카드의 마지막 관측은 짝을 기다리지 않는다
+    t2 = date(2026, 11, 26)
+    need = config.C6_MIN_CARDS
+    wait_hi = [(s, config.C6_EXCLUDE_GRADE_FROM, (t2 - timedelta(days=2)).isoformat(), B) for s in range(need)]
+    wait_cheap = [(s, 1, (t2 - timedelta(days=2)).isoformat(), config.C6_MIN_START_BP - 1) for s in range(need)]
+    assert cv.price_index(wait_hi, t2).wait_days is None and cv.price_index(wait_cheap, t2).wait_days is None
 
 
 def test_c6_ready_threshold_and_top_n():
@@ -246,7 +293,7 @@ def test_c6_ready_threshold_and_top_n():
 def test_c6_wait_days_from_real_observations():
     t = date(2026, 11, 26)
     need = config.C6_MIN_CARDS
-    one = [(s, 1, (t - timedelta(days=2)).isoformat(), 1000) for s in range(need)]   # 이틀 전 첫 관측 — 5일 뒤 짝이 생긴다
+    one = [(s, 1, (t - timedelta(days=2)).isoformat(), B) for s in range(need)]   # 이틀 전 첫 관측 — 5일 뒤 짝이 생긴다
     idx = cv.price_index(one, t)
     assert not idx.ready and idx.wait_days == config.C6_GAP_MIN - 2, idx.wait_days
     assert cv.price_index(one[:need - 1], t).wait_days is None, "모자라면 날을 지어내지 않는다"

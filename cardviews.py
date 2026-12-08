@@ -226,15 +226,24 @@ class CardMove:
 
 @dataclass(frozen=True)
 class PriceIndex:
-    """날마다 그날 관측된 표본 카드의 직전 관측(7~10일 전) 대비 변화율 **중앙값** — 누적 지수가 아니다(51 3판 B[중]9).
+    """주마다(월요일 시작) 그 주에 관측된 표본 카드의 직전 관측(7~10일 전) 대비 변화율 **중앙값** — 누적 지수가 아니다(51 3판 B[중]9).
+    짝이 C6_WEEK_MIN_CARDS 밑인 주는 weeks 에 없다. 제외 규칙(`_kept`)은 막대·오른·내린 표·문턱에 같이 든다.
     recent = 최근 C6_RECENT_DAYS 안 간격 조건을 만족한 관측 수 · ready = recent ≥ C6_MIN_CARDS.
     wait_days = 모으는 중일 때 지금 쌓인 관측만으로 문턱에 닿는 가장 이른 날까지 남은 날(못 닿으면 None)."""
-    days: list[tuple[date, float, int]] = field(default_factory=list)   # (날, 중앙값 %, 카드 수)
+    weeks: list[tuple[date, float, int]] = field(default_factory=list)  # (주 월요일, 중앙값 %, 짝 수)
     up: list[CardMove] = field(default_factory=list)
     down: list[CardMove] = field(default_factory=list)
     recent: int = 0
     ready: bool = False
     wait_days: int | None = None
+
+
+def _kept(grade: int, before: int, after: int | None) -> bool:
+    """산출 기준과 같은 제외 규칙(12-06 대조 ③) — 12·13강 · 앞 시세 10만 BP 미만 · 앞뒤 값이 같은 짝은 뺀다.
+    after 가 None 이면 아직 짝이 없는 마지막 관측(기다림 계산) — 값 같음은 아직 모른다."""
+    if grade >= config.C6_EXCLUDE_GRADE_FROM or before < config.C6_MIN_START_BP:
+        return False
+    return not (config.C6_DROP_SAME and after == before)
 
 
 def price_index(rows, today: date) -> PriceIndex:
@@ -248,15 +257,15 @@ def price_index(rows, today: date) -> PriceIndex:
     for (spid, grade), obs in series.items():
         obs.sort()
         for (d0, p0), (d1, p1) in zip(obs, obs[1:]):
-            if config.C6_GAP_MIN <= (d1 - d0).days <= config.C6_GAP_MAX and p0 and p1:
+            if config.C6_GAP_MIN <= (d1 - d0).days <= config.C6_GAP_MAX and p0 and p1 and _kept(grade, p0, p1):
                 moves.append(CardMove(spid, grade, d1, p0, p1))
         last_day, last_price = obs[-1]
-        if last_price and today < last_day + timedelta(days=config.C6_GAP_MAX):
+        if last_price and _kept(grade, last_price, None) and today < last_day + timedelta(days=config.C6_GAP_MAX):
             pending.append(last_day)
-    by_day: dict[date, list[float]] = {}
+    by_week: dict[date, list[float]] = {}
     for m in moves:
-        by_day.setdefault(m.day, []).append(m.pct)
-    days = [(d, median(v), len(v)) for d, v in sorted(by_day.items())]
+        by_week.setdefault(m.day - timedelta(days=m.day.weekday()), []).append(m.pct)
+    weeks = [(w, median(v), len(v)) for w, v in sorted(by_week.items()) if len(v) >= config.C6_WEEK_MIN_CARDS]
     start = today - timedelta(days=config.C6_RECENT_DAYS - 1)
     recent = [m for m in moves if start <= m.day <= today]
     ready = len(recent) >= config.C6_MIN_CARDS
@@ -276,7 +285,7 @@ def price_index(rows, today: date) -> PriceIndex:
             if have >= config.C6_MIN_CARDS:
                 wait = k
                 break
-    return PriceIndex(days, up, down, len(recent), ready, wait)
+    return PriceIndex(weeks, up, down, len(recent), ready, wait)
 
 
 # ── N21 승부차기 상대 GK ────────────────────────────────────────────────
