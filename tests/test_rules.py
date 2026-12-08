@@ -1448,8 +1448,9 @@ STYLE_FILES = ("app_main.py", "widgets.py", "dashboard.py", "analysis.py", "noti
                "config.py", "cardviews.py", "enhance.py", "trade_book.py", "squad_timeline.py", "teamcolor.py",
                "traitcollect.py", "rankmeta.py", "rankerpick.py", "ownerdist.py", "playerinfo.py", "ranker.py", "glossary.py", "teamcolor_calc.py",
                "squadcmp.py")
-# 줄표(—)로 문장을 잇는 자리 — 파일마다 지금 개수가 상한(늘면 FAIL · 고쳐서 줄면 여기도 내린다 — 0 을 향해 간다).
-STYLE_DASH_MAX = {"notice.py": 37}
+# 줄표(—)로 문장을 잇는 자리 — 파일마다 지금 개수가 상한(늘면 FAIL · 고쳐서 줄면 여기도 내린다).
+# 137 안내 개정(12-08)에서 notice.py 37곳을 고쳐 모든 파일이 0 이다. 다시 예외를 둘 때만 여기 한 줄.
+STYLE_DASH_MAX: dict[str, int] = {}
 STYLE_BANNED = ("먹혔", "먹힌", "되어집", "되어져", "잊혀지")   # 어색하거나 이중 피동 — 국립국어원 기준
 _STYLE_END = re.compile(r"([가-힣]?)([가-힣])다\.(?=\s|$|<|\"|\))")
 _STYLE_DOT = re.compile(r"(니다|세요)\.?\s*·")
