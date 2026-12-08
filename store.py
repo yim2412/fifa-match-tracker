@@ -1527,6 +1527,7 @@ BUDGET_TACTIC_WEB = "tactic_web"
 BUDGET_TACTIC_WEB_BLOCK = "tactic_web_block"
 BUDGET_TACTIC_WEB_FORMAT = "tactic_web_format"
 BUDGET_TACTIC_API = "tactic_api"
+BUDGET_TRACK = "track_hourly"       # 따라가기 1시간 기록(137) — 홈페이지 요청 + 닉네임 확인 · 막힘은 track_hourly_block
 BUDGET_TRAIT_MINE_NOUSER = "trait_mine_nouser"   # 57 K12 — 내 닉네임을 스쿼드메이커에서 못 찾은 날(그날 다시 안 묻는다)
 
 
@@ -1572,7 +1573,8 @@ def card_block_kinds() -> tuple[str, ...]:
     """같은 IP 의 웹 길 막힘 표시 — 하나라도 그날 있으면 카드 백필(앱·측정 도구 둘 다)과 스펙업 받기는 그날 시작하지 않는다
     (B[중]11 · 5판 · 121 M3 이 카드 페이지를 읽는 쓰임 셋 — 가계부·축구장 칩·스펙업 — 을, 110 ④ 가 저장 전술을, 122 가 같은 OVR 카드를 더했다)."""
     return (BUDGET_TRAIT_WEB_BLOCK, BUDGET_TACTIC_WEB_BLOCK, f"{BUDGET_CARD}_block", f"{BUDGET_CARD_DEV}_block",
-            "card_ledger_block", "card_chip_block", f"{BUDGET_SPECUP}_block", f"{BUDGET_SQUAD_CARD}_block")
+            "card_ledger_block", "card_chip_block", f"{BUDGET_SPECUP}_block", f"{BUDGET_SQUAD_CARD}_block",
+            f"{BUDGET_TRACK}_block")
 
 
 def card_block_streak(conn: sqlite3.Connection, kind: str, since_day: str) -> int:

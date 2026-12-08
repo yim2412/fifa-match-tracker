@@ -122,6 +122,7 @@ class RankerInfo:
     team_color: str = ""             # "가장 최근 사용" 기준(그 경기 당시 값 아님)
     profile_sn: int | None = None    # 데이터센터 프로필 번호(data-sn) — 닉네임이 바뀌어도 같은 사람
     team_color_emblem: str = ""      # 팀컬러 엠블럼 emblem_key — 이름이 같은 두 팀컬러를 가른다(2.2.1)
+    ref_time: str | None = None      # 검색 응답의 "※ … 기준 데이터" 시각(ISO) — 1시간 기록(137)이 쪽의 기준 시각과 맞대 본다
 
     @property
     def ranked(self) -> bool:
@@ -231,7 +232,7 @@ def fetch_manager_rank(nickname: str, timeout: int = 10, season_no: int = 0) -> 
         raise RankerError(f"랭킹 조회 실패: {e}") from e
 
     html = res.text
-    info = RankerInfo(nickname=nickname)
+    info = RankerInfo(nickname=nickname, ref_time=parse_ref_time(html))
 
     # 넥슨 웹 점검 페이지 — "랭킹 밖"과 마크업이 똑같이 rank_no 가 없어서,
     # 여기서 구분하지 않으면 점검 시간에 조회된 상대 전부가 "못 찾음"으로

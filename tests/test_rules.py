@@ -625,7 +625,7 @@ def check_raw_time(srcs: dict[str, str], allow: dict = RAW_TIME_ALLOW) -> list[s
 
 # ── SQL 실행 계획 ────────────────────────────────────────────────────────────
 
-SQL_FILES = ("store.py", "rankcollect.py", "rankerpick.py", "rankmeta.py", "cardcollect.py", "squadcmp.py", "trackseason.py")
+SQL_FILES = ("store.py", "rankcollect.py", "rankerpick.py", "rankmeta.py", "cardcollect.py", "squadcmp.py", "trackseason.py", "trackhourly.py")
 
 
 def collect_sql() -> dict[str, set[str]]:
@@ -766,6 +766,23 @@ def _drive_uncovered() -> None:
             conn.execute("INSERT INTO elo_hourly (ouid, taken_at, season_from) VALUES ('a', '2026-10-30T09:00:00', '2026-10-01T00:00:00')")
             trackseason.backfill(conn, ["2026-10-29"])
             trackseason.clear(conn)
+            import ranker
+            from datetime import datetime
+            import trackhourly                                  # 137 1시간 기록 받기 — test_trackhourly 가 부른다(가짜 넥슨 한 바퀴)
+            conn.execute("INSERT INTO elo_track (ouid, profile_sn, nickname, added_at) VALUES ('a', 1, 'A', '2026-12-01')")
+            conn.commit()
+            _ref = "2026-12-09T05:00:00"
+            import config
+            _on, config.WEB_DATA = config.WEB_DATA, True        # CI 에는 웹 데이터 스위치가 꺼져 있다 — 꺼지면 run 이 SELECT 를 안 돈다
+            try:
+                trackhourly.run(conn, trackhourly.load_tracked(conn), datetime(2026, 12, 9, 5, 52),
+                                fetch_rows=lambda p, **_: ranker.RankPageResult(p, [], "", _ref),
+                                fetch_person=lambda n, **_: ranker.RankerInfo(n, rank=3, profile_sn=1, ref_time=_ref),
+                                sleep=lambda s: None)
+            finally:
+                config.WEB_DATA = _on
+            trackhourly.load_ref_state(conn)
+            trackhourly.should_turn_off(conn, "2026-12-01T00:00:00")
             store.list_accounts(conn)
             store.load_details_by_ids(conn, ["a", "b"])
             store.load_seasons(conn)
