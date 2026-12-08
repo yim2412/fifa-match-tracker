@@ -3554,6 +3554,9 @@ def test_main_starts_update_check_after_show():
         def attach_track_sched(self, sched):
             calls.append("1시간 기록")  # 같은 셸이 쥐고 붙여 준다(137)
 
+        def attach_laptop_sched(self, sched):
+            calls.append("노트북")  # 같은 셸이 쥐고 붙여 준다(138 ②)
+
         def open_last_account(self):
             calls.append("마지막 계정")
 
@@ -3599,9 +3602,9 @@ def test_main_starts_update_check_after_show():
     assert config.OPEN_LAST_ACCOUNT is False, "기본값이 켜져 있다 — 켜자마자 지난 닉네임이 검색된다"
     # 대신 마지막 계정의 저장된 경기를 뒤에서 읽어만 둔다(그 계정을 검색하면 DB 읽기를 건너뛴다)
     tail = ["랭커 픽 정리", f"색인 {config.SQUAD_BACKFILL_DELAY_S}초 뒤"]
-    assert run(False) == ["창", "랭킹 수집", "구단주 분포", "카드 정보", "같은 OVR", "1시간 기록", "show", "새 버전 확인", "캐시 정리", "강화 바탕", *tail,
+    assert run(False) == ["창", "랭킹 수집", "구단주 분포", "카드 정보", "같은 OVR", "1시간 기록", "노트북", "show", "새 버전 확인", "캐시 정리", "강화 바탕", *tail,
                           "미리 읽기"], calls
-    assert run(True) == ["창", "랭킹 수집", "구단주 분포", "카드 정보", "같은 OVR", "1시간 기록", "show", "새 버전 확인", "캐시 정리", "강화 바탕", *tail,
+    assert run(True) == ["창", "랭킹 수집", "구단주 분포", "카드 정보", "같은 OVR", "1시간 기록", "노트북", "show", "새 버전 확인", "캐시 정리", "강화 바탕", *tail,
                          "마지막 계정"], calls
 
 
@@ -3644,6 +3647,9 @@ def test_main_tray_mode_makes_hidden_window_without_prefetch():
         def attach_track_sched(self, sched):
             pass
 
+        def attach_laptop_sched(self, sched):
+            pass
+
         def schedule_backfill(self, delay_s):
             calls.append(f"색인 {delay_s}초 뒤")
 
@@ -3664,6 +3670,7 @@ def test_main_tray_mode_makes_hidden_window_without_prefetch():
         assert sh.sched._check_timer.isActive(), "--tray 인데 수집 예약을 안 걸었다 — 상주하는 이유가 수집이다"
         assert sh.owner_sched._timer.isActive(), "--tray 인데 구단주 분포 예약을 안 걸었다"
         assert sh.squad_sched._timer.isActive(), "--tray 인데 같은 OVR 예약을 안 걸었다(14일 정리가 안 돈다)"
+        assert sh.laptop_sched._timer.isActive(), "--tray 인데 노트북 주고받기 예약을 안 걸었다(138 ②)"
         # 74 ① — 켤 때 한 확인을 껍데기가 알아야 부팅 직후 트레이에서 열 때 GitHub 에 또 묻지 않는다
         assert sh._update_at is not None, "켤 때 확인한 시각을 껍데기에 안 적었다"
     finally:

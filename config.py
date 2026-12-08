@@ -496,7 +496,15 @@ TRACK_REQ_GAP_S = 1.0               # 1시간 기록의 요청 사이 간격(초
 TRACK_SIG_RANK = 1000               # 새 시즌 신호를 보는 순위(R17 ① — 10-29 경계 뒤 9일 가까이 0.8 밑 · 1위는 이틀 만에 회복)
 TRACK_SEASON_WAIT_H = 48            # 끝 예정 시각부터 신호를 기다리는 시간 — 넘으면 같은 시즌으로 적고 시즌표 소급에 맡긴다(R10 ③)
 TRACK_SEASON_NEAR_H = 12            # 신호가 시즌표 경계보다 이만큼 안에서 먼저 열었으면 같은 경계로 본다(7회차 M2 · 점검 04~11시)
-ELO_CUT_LINES = (200, 1000)         # ELO 그래프에 시계열로 긋는 순위 컷 — 1만 위는 축을 넓혀 그래프를 찌그러뜨려 툴팁만
+# 노트북 1시간 기록 주고받기(138 조각 ②) — .env FIFA_LAPTOP_HOST(ssh 호스트 이름)가 있을 때만. 배포판 사용자에게는 안 보인다
+LAPTOP_HOST_VAR = "FIFA_LAPTOP_HOST"
+LAPTOP_SYNC_S = 1800                # 주고받기 간격 — 노트북은 10분 틱마다 기록 파일을 쓰고 1시간 기록은 1시간 단위라 30분이면 넉넉하다
+LAPTOP_FIRST_S = 60                 # 켠 뒤 첫 주고받기
+LAPTOP_SOON_S = 10                  # [따라가기] 를 누른 뒤 명단을 보내러 도는 때
+LAPTOP_SSH_TIMEOUT_S = 60           # ssh·scp 한 번의 시간 제한 — 넘으면 프로세스를 죽인다
+LAPTOP_CONNECT_TIMEOUT_S = 10       # ssh ConnectTimeout
+# 노트북 폴더(trackshare.LAPTOP_DIR)와 "꺼졌을 수 있음" 문턱(trackshare.STALE_H)은 trackshare 에 — 노트북 수집기가 config 보다 먼저 읽는다
+ELO_CUT_LINES = (200, 1000)       # ELO 그래프에 시계열로 긋는 순위 컷 — 1만 위는 축을 넓혀 그래프를 찌그러뜨려 툴팁만
 ELO_FALLBACK_DAYS = 70              # 시즌표도 스냅숏도 없을 때 "지금 시즌"으로 볼 기간 — 최근 시즌 최장(ROADMAP R5)
 ELO_CHART_MIN_H = 360               # [점수·예측] 점수 그래프 최소 높이(px) — 3.16.1 사용자 "그래프를 더 크게 해서 구별하기 쉽게"(예전엔 추이 그래프 기본 170)
 # 구단가치 그래프(3.16.5 · 12-02 사용자 "0 이하는 갈 수 없으니 0 이상에서만 · 세분화")
@@ -1383,6 +1391,14 @@ def track_hourly_allowed() -> bool:
 def track_hourly_stale() -> bool:
     """켜 두었는데 위험 문구 판이 올라가 꺼진 것으로 보는가 — [정보] 에 "안내가 바뀌어 꺼졌습니다"(R12 · N13)."""
     return bool(TRACK_HOURLY_ON) and _int0(TRACK_HOURLY_ON) < TRACK_HOURLY_NOTICE_VERSION
+
+
+def read_laptop_host() -> str | None:
+    """.env 를 디스크에서 다시 읽어 노트북 ssh 호스트(138 조각 ②) — 없거나 못 읽으면 None. 둘러보기는 _read_env_disk 가 None 이라 늘 None."""
+    vals = _read_env_disk()
+    if not vals:
+        return None
+    return (vals.get(LAPTOP_HOST_VAR) or "").strip() or None
 
 
 def read_track_hourly() -> bool | None:

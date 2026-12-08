@@ -238,7 +238,7 @@ class AppShell(QObject):
 
     def __init__(self, app: QApplication, open_window: Callable[[], object] | None = None, sched=None,
                  single: SingleInstance | None = None, owner_sched=None, card_sched=None,
-                 today_line: Callable[[], str | None] | None = None, squad_sched=None, track_sched=None):
+                 today_line: Callable[[], str | None] | None = None, squad_sched=None, track_sched=None, laptop_sched=None):
         super().__init__()
         self._today_line = today_line   # 메뉴를 열 때마다 부르는 오늘 전적 글(109 J10) - None 을 돌려주면 줄을 숨긴다
         self.app = app
@@ -248,6 +248,7 @@ class AppShell(QObject):
         self.card_sched = card_sched     # 카드 정보 자동 채우기 예약(51단계) — 같은 식
         self.squad_sched = squad_sched   # 같은 OVR 비교 자료 예약(122) — 같은 식
         self.track_sched = track_sched   # 따라가기 1시간 기록 예약(137) — 같은 식 · 게임 멈춤(on_game_changed)에는 일부러 안 잇는다(U4)
+        self.laptop_sched = laptop_sched   # 노트북 주고받기 예약(138 조각 ②) — 같은 식 · 게임 중엔 쉰다
         if squad_sched is not None and sched is not None:
             sched.outcome.connect(squad_sched.on_rank_outcome)   # 수집 회차가 끝나면 바로 — 창이 없어도(--tray)
         if squad_sched is not None and card_sched is not None:   # 카드 줄의 둘째 몫이 같은 OVR 비교 자료다(122 W5)
@@ -295,6 +296,8 @@ class AppShell(QObject):
             win.attach_squad_sched(self.squad_sched)
         if self.track_sched is not None:
             win.attach_track_sched(self.track_sched)
+        if self.laptop_sched is not None:
+            win.attach_laptop_sched(self.laptop_sched)
 
     def start(self, tray_mode: bool = False) -> None:
         """tray_mode(--tray): 트레이가 아직 없으면(부팅 직후) TRAY_WAIT_S 까지 다시 보고, 끝내 없으면 창을 활성화하지 않고
@@ -311,6 +314,8 @@ class AppShell(QObject):
             self.squad_sched.start()
         if self.track_sched is not None:
             self.track_sched.start()   # 첫 틱은 TRACK_FIRST_S 뒤(U1 — 켤 때 넥슨 요청 0)
+        if self.laptop_sched is not None:
+            self.laptop_sched.start()  # 첫 바퀴는 LAPTOP_FIRST_S 뒤 · 호스트가 없으면 틱마다 아무것도 안 한다
         if config.UPDATE_CHECK:
             self._update_timer.start()
 
@@ -496,6 +501,8 @@ class AppShell(QObject):
             left += self.squad_sched.shutdown(fast=fast) or []   # 한 명 = 한 트랜잭션 — 다음 실행이 이어 받는다
         if self.track_sched is not None:
             left += self.track_sched.shutdown(fast=fast) or []   # 계정 하나 = 한 트랜잭션 — 다음 실행이 같은 시간 재시도로 잇는다
+        if self.laptop_sched is not None:
+            left += self.laptop_sched.shutdown(fast=fast) or []  # 도는 ssh 를 죽인다 — 가져오기는 한 트랜잭션이라 반쪽이 안 남는다
         if fast:
             finish_threads(left, config.FAST_QUIT_WAIT_S * 1000)
         if self.tray is not None:

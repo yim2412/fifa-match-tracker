@@ -78,6 +78,7 @@ import teamcolor
 import theme as T
 import trackhourly
 import trackseason
+import trackshare
 import tradecollect
 import trait_codes
 import traitcollect
@@ -3238,7 +3239,8 @@ def on_game_changed(shell, on: bool) -> None:
     """게임이 켜졌다 → 도는 자동 요청을 멈춘다(각자 이어 받게 돼 있다). 꺼졌다 → 미룬 것을 다시 본다.
     1시간 기록 예약(shell.track_sched)은 **일부러 뺀다** — 게임 중에도 받는다(137 U4 · 사용자 결정 · 요청이 작아서).
     11-06 강제 종료 뒤 처음으로 게임 중에 넥슨에 묻는 길이니, 다시 강제 종료가 나면 이것부터 끈다(test_track_hourly_runs_during_game)."""
-    for s in (shell.sched, shell.owner_sched, shell.card_sched, shell.squad_sched):
+    # 노트북 주고받기(138 조각 ②)는 넥슨 요청이 아니지만 쉰다(U1 — 기록은 노트북에 쌓인다)
+    for s in (shell.sched, shell.owner_sched, shell.card_sched, shell.squad_sched, getattr(shell, "laptop_sched", None)):
         if s is not None:
             (s.pause if on else s.resume)()
     win = shell.window
@@ -4195,6 +4197,160 @@ class TrackHourlyScheduler(QObject):
         return left
 
 
+class LaptopSyncLoader(Worker):
+    """노트북 1시간 기록 주고받기 한 바퀴(138 조각 ②) — 받기 → 더하기 → 명단 견주기 → 다르면 보내기(`trackshare.sync`).
+    넥슨 요청은 0 이고 ssh·scp 만 띄운다. `cancel` 은 도는 ssh 를 죽인다(지우기·종료가 시간 제한만큼 기다리지 않게)."""
+    WRITES = frozenset({STORE_FIFA})
+    done = Signal(object)   # trackshare.SyncResult
+
+    def __init__(self, host: str, now: datetime):
+        super().__init__()
+        self._now = now
+        self._link = trackshare.SshLink(host, trackshare.LAPTOP_DIR, config.DATA_DIR / "laptop_sync",
+                                        timeout_s=config.LAPTOP_SSH_TIMEOUT_S, connect_s=config.LAPTOP_CONNECT_TIMEOUT_S)
+
+    def cancel(self) -> None:
+        self._link.cancel()
+
+    def run(self) -> None:
+        try:
+            conn = store.open_db(config.DB_PATH)
+            try:
+                res = trackshare.sync(conn, self._link, _season_notice_pair(), self._now)
+            finally:
+                conn.close()
+        except Exception as e:  # noqa: BLE001 — DB 를 못 여는 등. 다음 바퀴가 다시 본다
+            res = trackshare.SyncResult(why=f"이 PC 의 기록을 열지 못했습니다({type(e).__name__})")
+        self.done.emit(res)
+
+
+class LaptopSyncScheduler(QObject):
+    """노트북 주고받기 예약(138 조각 ②) — 셸 수명(tray.AppShell 이 쥔다 · --tray 에서도 돈다). .env FIFA_LAPTOP_HOST 가 있을 때만.
+    켜고 LAPTOP_FIRST_S 뒤, 그 뒤 LAPTOP_SYNC_S 마다. [따라가기] 를 누르면 `request_soon` 으로 LAPTOP_SOON_S 뒤에 한 번 더.
+    **게임 중에는 쉰다**(U1 — 넥슨 요청은 아니지만 11-06 강제 종료 뒤라 조심하는 쪽 · 기록은 노트북에 쌓여 잃지 않는다).
+    동시에 하나 · 도는 중에 다시 부르면 끝난 뒤 한 번 더(검토 [하])."""
+
+    finished = Signal(object)   # SyncResult — [정보] 줄을 다시
+    synced = Signal(object)     # 이 PC 기록이 바뀌었다(새 줄 · 소급) — 창이 그래프를 다시 읽는다
+
+    def __init__(self, parent=None, now_fn=datetime.now):
+        super().__init__(parent)
+        self._now = now_fn
+        self._timer = QTimer(self)
+        self._timer.setInterval(config.LAPTOP_SYNC_S * 1000)
+        self._timer.timeout.connect(self.tick)
+        self._first = QTimer(self)
+        self._first.setSingleShot(True)
+        self._first.setInterval(config.LAPTOP_FIRST_S * 1000)
+        self._first.timeout.connect(self.tick)
+        self._soon = QTimer(self)
+        self._soon.setSingleShot(True)
+        self._soon.setInterval(config.LAPTOP_SOON_S * 1000)
+        self._soon.timeout.connect(self.tick)
+        self.loader: LaptopSyncLoader | None = None
+        self._paused = False
+        self._missed = False
+        self._again = False
+        self._quitting = False
+        self.last = None   # 마지막 SyncResult
+
+    def running(self) -> bool:
+        return self.loader is not None and self.loader.isRunning()
+
+    def start(self) -> None:
+        self._timer.start()
+        self._first.start()
+
+    def tick(self) -> None:
+        if self._quitting or CLEARING:
+            return
+        if self._paused or game_paused():   # 켤 때 이미 게임 중이면 pause 신호가 안 온다(감시가 셸보다 먼저 본다)
+            self._missed = True
+            return
+        host = config.read_laptop_host()
+        if not host:
+            return
+        if self.running():
+            self._again = True
+            return
+        w = LaptopSyncLoader(host, self._now())
+        w.done.connect(self._on_done)
+        w.finished.connect(self._on_thread_end)
+        self.loader = w
+        w.start()
+
+    def request_soon(self) -> None:
+        if not self._quitting:
+            self._soon.start()
+
+    def pause(self) -> None:
+        self._paused = True
+        if self.running():
+            self.loader.cancel()
+            self._missed = True
+
+    def resume(self) -> None:
+        self._paused = False
+        if self._missed:
+            self._missed = False
+            self.request_soon()
+
+    def _on_done(self, res) -> None:
+        if getattr(res, "why", "") == "cancelled":
+            return   # 게임·지우기·종료로 끊었다 — 앞 상태 줄을 그대로 둔다
+        self.last = res
+        self.finished.emit(res)
+        if (getattr(res, "got", None) or {}).get("changed"):
+            self.synced.emit(res)
+
+    def _on_thread_end(self) -> None:
+        if self._again and not self._paused and not self._quitting:
+            self._again = False
+            self.request_soon()
+
+    def halt_for_delete(self) -> None:
+        if self.running():
+            self.loader.cancel()
+
+    def forget(self) -> None:
+        self.last = None
+
+    def shutdown(self, fast: bool = False) -> list:
+        self._quitting = True
+        for t in (self._timer, self._first, self._soon):
+            t.stop()
+        w = self.loader
+        if w is None or not w.isRunning():
+            return []
+        w.cancel()
+        if fast:
+            return [w]
+        w.wait(5000)
+        return []
+
+
+def laptop_status_text(sched) -> str:
+    """[정보] 노트북 줄(138 조각 ②) — 호스트가 없으면 빈 글(줄을 숨긴다)."""
+    if sched is None or not config.read_laptop_host():
+        return ""
+    res = sched.last
+    if res is None:
+        text = "노트북: 아직 주고받지 않았습니다."
+    else:
+        text = "노트북: " + trackshare.status_line(res.export, res.why, datetime.now()) + "."
+        if res.push_why == "empty":
+            text += " 이 PC 의 따라가기 명단이 비어 있어 노트북 명단은 그대로 둡니다."
+        elif res.pushed:
+            text += f" 따라가기 명단({res.accounts}명)을 보냈습니다."
+        elif res.push_why not in ("", "ok"):
+            text += " 따라가기 명단을 보내지 못했습니다(" + trackshare.WHY_TEXT.get(res.push_why, res.push_why) + ")."
+    if game_paused():
+        text += " 게임 중이라 주고받기를 쉽니다."
+    if config.track_hourly_allowed():
+        text += " 이 PC 의 1시간 기록도 켜져 있습니다. 같은 집 IP 로 넥슨에 두 번 묻게 되니 꺼 주세요."
+    return text
+
+
 class MainWindow(QMainWindow):
     notes_changed = Signal()    # 109 — 내 메모·표시가 바뀌었다(열려 있는 경기 상세의 단추가 따라 바뀐다)
     # 57 K3 — 상대 정보 넷(팀컬러·구단가치는 상대의 **지금** 값 · 맞대결은 이 PC 저장분 · 상대 점수는 내 계정 경기만).
@@ -4421,6 +4577,7 @@ class MainWindow(QMainWindow):
         self._card_sched: CardBackfillScheduler | None = None  # 카드 정보 자동 채우기 예약 — 같은 셸이 붙여 준다
         self._squad_sched: SquadCmpScheduler | None = None     # 같은 OVR 비교 자료 예약(122) — 같은 셸이 붙여 준다
         self._track_sched: TrackHourlyScheduler | None = None  # 따라가기 1시간 기록 예약(137) — 같은 셸이 붙여 준다
+        self._laptop_sched: LaptopSyncScheduler | None = None  # 노트북 주고받기 예약(138 조각 ②) — 같은 셸이 붙여 준다
         self._maint_workers: list[RankMaintWorker] = []       # 예약이 없을 때만(테스트 창) — _maintain_rank
         self.shell = None          # tray.AppShell — 없으면(테스트) X 가 예전처럼 정리하고 닫는다
         self._quitting = False     # quit_app 이 세운다 — closeEvent 는 받기만
@@ -4892,6 +5049,15 @@ class MainWindow(QMainWindow):
         sched.cleared.connect(self._on_track_cleared)
         if config.track_hourly_stale():
             self.statusBar().showMessage(notice.TRACK_HOURLY_TEXTS["stale"], 0)
+
+    def attach_laptop_sched(self, sched: LaptopSyncScheduler) -> None:
+        """노트북 주고받기 예약(138 조각 ②)도 창 밖에 산다. 이 PC 기록이 바뀌면 지금 보는 계정의 그래프를 다시 읽는다."""
+        self._laptop_sched = sched
+        sched.synced.connect(self._on_laptop_synced)
+
+    def _on_laptop_synced(self, _res) -> None:
+        if self._ouid and not getattr(self, "_quitting", False):
+            self._load_elo(self._ouid)
 
     def _on_track_hourly_off(self, reason: str) -> None:
         self.statusBar().showMessage(notice.TRACK_HOURLY_TEXTS.get("off_" + reason, reason), 0)
@@ -17953,6 +18119,8 @@ class MainWindow(QMainWindow):
         except sqlite3.Error as e:
             self.statusBar().showMessage(f"따라가기 목록을 저장하지 못했습니다: {e}", 5000)
         self._load_elo(self._ouid)
+        if self._laptop_sched is not None:
+            self._laptop_sched.request_soon()   # 138 조각 ② — 바뀐 명단을 다음 30분까지 기다리지 않고 노트북에
 
     def _div_trend_all(self) -> list:
         """저장된 전체(_details_all — 시즌 필터 무시)의 경기마다 (일시, 등급) — 캐시.
@@ -18809,6 +18977,8 @@ class MainWindow(QMainWindow):
         self.storage_cleared.emit(res)
         if res.kind in ("all", "restore") and self._track_sched is not None:
             self._track_sched.forget()   # 137 N17 — 바꿔 끼운 DB 의 상태 줄은 다음 틱이 읽는다
+        if res.kind in ("all", "restore") and self._laptop_sched is not None:
+            self._laptop_sched.forget()
         if res.kind in ("cards", "all", "restore") and self._card_sched is not None:
             self._card_sched.sync()   # 토글이 켜져 있으면 다음 틱이 다시 채운다(지금 바로 띄우지 않는다)
         if res.kind == "all" or (res.kind == "restore" and res.state == "ok"):
@@ -20455,12 +20625,21 @@ class AboutDialog(QDialog):
         self.lb_track.setWordWrap(True)
         self.lb_track.setStyleSheet(f"color: {T.TEXT_DIM};")
         sv.addWidget(self.lb_track)
+        self.lb_laptop = QLabel("")   # 138 조각 ② — 노트북 줄(.env FIFA_LAPTOP_HOST 가 있을 때만 보인다)
+        self.lb_laptop.setTextFormat(Qt.TextFormat.PlainText)
+        self.lb_laptop.setWordWrap(True)
+        self.lb_laptop.setStyleSheet(f"color: {T.TEXT_DIM};")
+        sv.addWidget(self.lb_laptop)
         self._refresh_track_row()
         track = self._track_sched()
         if track is not None:   # 창을 열어 둔 동안 바퀴·지우기가 끝나면 줄을 다시 — 닫을 때 끊는다(예약은 셸 수명)
             track.finished.connect(self._on_track_round)
             track.cleared.connect(self._on_track_cleared)
             self.finished.connect(lambda _r: self._drop_track_signals(track))
+        laptop = getattr(self.parent(), "_laptop_sched", None)
+        if laptop is not None:
+            laptop.finished.connect(self._on_track_round)
+            self.finished.connect(lambda _r: self._drop_laptop_signal(laptop))
         card_round = getattr(getattr(self.parent(), "_card_sched", None), "finished", None)
         if card_round is not None:   # 창을 열어 둔 동안 바퀴가 끝나면 줄을 다시 — 닫을 때 끊는다(예약은 셸 수명)
             card_round.connect(self._on_card_round)
@@ -20658,9 +20837,18 @@ class AboutDialog(QDialog):
         sched = self._track_sched()
         self.btn_track_clear.setEnabled(not (sched is not None and sched.clearing()))
         self.lb_track.setText(track_hourly_status_text(sched))
+        laptop = laptop_status_text(getattr(self.parent(), "_laptop_sched", None))
+        self.lb_laptop.setText(laptop)
+        self.lb_laptop.setVisible(bool(laptop))
 
     def _on_track_round(self, _res) -> None:
         self._refresh_track_row()
+
+    def _drop_laptop_signal(self, sched) -> None:
+        try:
+            sched.finished.disconnect(self._on_track_round)
+        except (TypeError, RuntimeError):
+            pass
 
     def _drop_track_signals(self, sched) -> None:
         for sig, slot in ((sched.finished, self._on_track_round), (sched.cleared, self._on_track_cleared)):
@@ -21411,7 +21599,7 @@ def main(argv: list[str] | None = None) -> int:
     shell = tray.AppShell(app, open_window=lambda: _open_window(shell, from_tray=True),
                           sched=RankCollectScheduler(), single=single, owner_sched=OwnerDistScheduler(),
                           card_sched=CardBackfillScheduler(), squad_sched=SquadCmpScheduler(), track_sched=TrackHourlyScheduler(),
-                          today_line=today_line)
+                          today_line=today_line, laptop_sched=LaptopSyncScheduler())
     watch.changed.connect(lambda on: on_game_changed(shell, on))
     if tray_mode:
         # 부팅 때 자동 실행 — 창·막는 창·미리 읽기 없이 트레이만. 동의·키가 필요하면 창도 만들지 않는다

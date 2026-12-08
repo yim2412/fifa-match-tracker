@@ -51,6 +51,7 @@ except ImportError:  # pragma: no cover — 설치 안 된 환경
 
 import config
 import matchtime
+import trackshare
 from seasons import Season
 
 SCHEMA = """
@@ -1179,8 +1180,10 @@ PREDICT_FINAL_PREFIX = "predict_final:"      # trade_state 키 predict_final:<ou
 
 
 def _keep_track_now() -> bool:
-    """1시간 기록 토글이 켜져 있나(.env 값 — 웹 데이터와 무관하게 사용자가 켜 둔 것) — 그러면 랭킹 수집 지우기가 명단을 남긴다(R13)."""
-    return bool(config.TRACK_HOURLY_ON)
+    """1시간 기록 토글이 켜져 있나(.env 값 — 웹 데이터와 무관하게 사용자가 켜 둔 것) — 그러면 랭킹 수집 지우기가 명단을 남긴다(R13).
+    노트북이 1시간 기록을 받는 중(.env FIFA_LAPTOP_HOST)이어도 남긴다 — 이 PC 토글은 꺼 두는 게 맞고, 비운 명단이 노트북에 가면
+    노트북 따라가기가 조용히 멈춘다(138 조각 ② 2판 [상]1)."""
+    return bool(config.TRACK_HOURLY_ON) or config.read_laptop_host() is not None
 
 
 def clear_elo(conn: sqlite3.Connection, keep_ouid: str | None = None, keep_track: bool | None = None) -> int:
@@ -2288,6 +2291,8 @@ def copy_kept(src_path: Path | str, dst_path: Path | str) -> int:
                     continue   # 옛 파일에 없는 표
                 col = ", ".join(cols)
                 n += dst.execute(f"INSERT INTO main.{t} ({col}) SELECT {col} FROM old.{t} {where}").rowcount
+            # 1시간 기록을 지운 시각 — 노트북 기록을 가져올 때 이 앞 줄이 되살아나지 않게(138 조각 ② 2판 [상]2)
+            trackshare.mark_cleared(dst, datetime.now())
         dst.execute("DETACH DATABASE old")
         dst.execute("PRAGMA journal_mode=DELETE")   # WAL 을 본 파일에 합치고 -wal 을 없앤다 — 바꿔 끼울 파일은 하나여야
         return n

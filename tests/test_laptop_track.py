@@ -121,16 +121,17 @@ def test_import_twice_adds_once_and_follows_backfill():
         with main:
             main.execute("INSERT INTO elo_hourly (ouid, taken_at, season_from, elo) VALUES ('z', '2026-12-01T01:00:00', 'x', 1)")
             got = L.import_export(main, data)
-        assert got == {"rows_new": 1, "cuts_new": 10, "bad": 0}, got
+        assert got == {"rows_new": 1, "cuts_new": 10, "changed": 11, "bad": 0, "skipped": 0}, got
         with main:
             again = L.import_export(main, data)
-        assert again == {"rows_new": 0, "cuts_new": 0, "bad": 0}, again
+        assert again == {"rows_new": 0, "cuts_new": 0, "changed": 0, "bad": 0, "skipped": 0}, again   # 같은 값 덮어쓰기는 바뀜이 아니다
         assert main.execute("SELECT COUNT(*) FROM elo_hourly WHERE ouid = 'z'").fetchone()[0] == 1, "메인 PC 의 다른 줄은 지우지 않는다"
         # 노트북이 나중에 시즌을 소급해 season_from 이 바뀌면 메인 PC 도 따라온다
         data["rows"][0]["season_from"] = "2026-12-05T01:00:00"
         data["cuts"][0]["season_from"] = "2026-12-05T01:00:00"
         with main:
-            L.import_export(main, data)
+            got = L.import_export(main, data)
+        assert got["rows_new"] == 0 and got["changed"] == 2, got   # 소급만 바뀌어도 화면이 다시 읽게(138 ② 2판 [중])
         assert main.execute("SELECT season_from FROM elo_hourly WHERE ouid = 'a'").fetchone()[0] == "2026-12-05T01:00:00"
         assert main.execute("SELECT COUNT(*) FROM elo_cut_hourly WHERE season_from = '2026-12-05T01:00:00'").fetchone()[0] == 1
         # 깨진 한 줄이 나머지를 막지 않는다

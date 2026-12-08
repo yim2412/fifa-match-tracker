@@ -31,22 +31,24 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
-FORMAT = 1                                  # 파일 형식 판 — 모르는 판은 읽지 않는다
-ROSTER_NAME = "track_roster.json"           # 메인 PC 가 쓰고 노트북이 읽는다
-EXPORT_NAME = "track_export.json"           # 노트북이 쓰고 메인 PC 가 읽는다
+# 파일 형식·읽고 쓰기·가져오기는 앱과 같이 쓴다(138 조각 ②). trackshare 는 config 를 끌어오지 않아 노트북 환경 준비보다 먼저 불러도 된다
+from trackshare import (EXPORT_NAME, FORMAT, LAPTOP_DIR, ROSTER_NAME, STALE_H, read_file,  # noqa: E402,F401
+                        write_atomic)
+import trackshare  # noqa: E402
+
 LOG_NAME = "laptop_track.log"
 LOCK_NAME = "laptop_track.lock"
 EXPORT_DAYS = 60                            # 기록 파일에 담는 날수 — 메인 PC 가 이보다 오래 안 가져오면 그 앞은 노트북 DB 에만 남는다
-STALE_H = 3                                 # 마지막 바퀴가 이보다 오래면 "꺼졌을 수 있음"
-LAPTOP_DIR = "AppData/Local/fifa-laptop-track"   # 노트북 사용자 폴더 기준 — 데이터 · 소스(src) · 로그
 TASK_NAME = "FifaLaptopTrack"
 ON_AT_KEY = "laptop_track_on_at"            # trade_state — 처음 켠 날(막힘 사흘 판정 기준 · should_turn_off)
 OFF_KEY = "laptop_track_off"                # trade_state — 스스로 멈춘 사유(있으면 --run 이 돌지 않는다)
 NOTICE_KEY = "laptop_track_notice"          # trade_state — 명단 파일에 실려 온 시즌 공지 [종료일, 시작일]
 LAPTOP_JS = Path.home() / ".claude" / "tools" / "laptop.js"
 # 노트북에 보내는 소스 — `test_laptop_track.test_deploy_files_cover_imports` 가 --run 의 실제 import 와 대조한다
-DEPLOY_FILES = ("config.py", "store.py", "ranker.py", "rankcollect.py", "trackhourly.py", "trackseason.py", "predict.py",
+DEPLOY_FILES = ("trackshare.py", "config.py", "store.py", "ranker.py", "rankcollect.py", "trackhourly.py", "trackseason.py", "predict.py",
                 "seasons.py", "matchtime.py", "models.py", "stats.py", "teamcolor.py", "xgmodel.py", "xg_grid.py", "analysis.py", "habits.py",
                 "tools/laptop_track.py")
 PACKAGES = ("requests", "python-dotenv", "orjson")
@@ -57,38 +59,6 @@ def _prepare_laptop_env(data_dir: Path) -> None:
     os.environ["FIFA_DATA_DIR"] = str(data_dir)
     os.environ["FIFA_NO_CRED"] = "1"
     os.environ["FIFA_WEB_DATA"] = "1"
-
-
-# ---- 파일 ---------------------------------------------------------------------------------------------------------
-
-def write_atomic(path: Path, obj: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=str(path.parent))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(obj, f, ensure_ascii=False)
-        os.replace(tmp, path)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
-
-
-def read_file(path: Path) -> tuple[dict | None, str]:
-    """(내용, 사유) — 사유: ok · missing · broken · format."""
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return None, "missing"
-    except (OSError, ValueError):
-        return None, "broken"
-    if not isinstance(data, dict):
-        return None, "broken"
-    if data.get("format") != FORMAT:
-        return None, "format"
-    return data, "ok"
 
 
 # ---- 노트북 쪽 ----------------------------------------------------------------------------------------------------
@@ -141,7 +111,8 @@ def build_export(conn: sqlite3.Connection, now: datetime, days: int = EXPORT_DAY
         "SELECT taken_at, rank, season_from, elo FROM elo_cut_hourly WHERE taken_at >= ?", (since,))]
     tracked = [dict(r) for r in conn.execute("SELECT ouid, nickname, profile_sn FROM elo_track ORDER BY added_at, ouid")]
     return {"format": FORMAT, "written_at": now.isoformat(timespec="seconds"), "rows": rows, "cuts": cuts,
-            "tracked": tracked, "status": trackhourly.load_status(conn), "off": _state_get(conn, OFF_KEY)}
+            "tracked": tracked, "status": trackhourly.load_status(conn), "off": _state_get(conn, OFF_KEY),
+            "season_notice": json.loads(_state_get(conn, NOTICE_KEY) or "null")}   # 메인 PC 가 명단과 견준다(138 조각 ② 2판 [상]3)
 
 
 def tick(data_dir: Path, now: datetime, *, sleep=time.sleep, cancel=lambda: False, fetch_rows=None, fetch_person=None,
@@ -162,10 +133,11 @@ def tick(data_dir: Path, now: datetime, *, sleep=time.sleep, cancel=lambda: Fals
             conn.commit()
         roster, why = read_file(data_dir / ROSTER_NAME)
         if roster is not None:
+            before = _state_get(conn, NOTICE_KEY)
             with conn:
                 a, r = apply_roster(conn, roster, now)
-            if a or r:
-                note["roster"] = f"+{a} -{r}"
+            if a or r or before != _state_get(conn, NOTICE_KEY):
+                note["roster"] = f"+{a} -{r}"   # 기록 파일을 바로 다시 써서 메인 PC 가 같은 명단을 거듭 보내지 않게
         elif why != "missing":
             note["roster"] = why          # 깨졌거나 모르는 판 — 앞 명단 그대로
         state = "idle"
@@ -253,70 +225,29 @@ def resume(data_dir: Path) -> None:
 def build_roster(main_db: Path, settings_path: Path, now: datetime) -> dict:
     """진짜 fifa.db 를 읽기 전용으로 열어 따라가기 명단 + settings 의 시즌 공지(QSettings ini 꼴 [season] end·start)."""
     import configparser
-    conn = sqlite3.connect(f"file:{main_db.as_posix()}?mode=ro", uri=True)
-    try:
-        conn.row_factory = sqlite3.Row
-        accounts = [dict(r) for r in conn.execute("SELECT ouid, nickname, profile_sn FROM elo_track ORDER BY added_at, ouid")]
-    finally:
-        conn.close()
     notice = None
     cp = configparser.ConfigParser()
     try:
         cp.read(settings_path, encoding="utf-8")
         end, start = cp.get("season", "end", fallback=""), cp.get("season", "start", fallback="")
         if end and start:
-            notice = [end, start]
+            notice = (end, start)
     except (configparser.Error, OSError):
         pass
-    return {"format": FORMAT, "updated_at": now.isoformat(timespec="seconds"), "accounts": accounts, "season_notice": notice}
+    conn = sqlite3.connect(f"file:{main_db.as_posix()}?mode=ro", uri=True)
+    try:
+        return trackshare.build_roster(conn, notice, now)
+    finally:
+        conn.close()
 
 
 def import_export(conn: sqlite3.Connection, data: dict) -> dict:
-    """노트북 기록 → 메인 PC fifa.db. 같은 (계정, 기준 시각)·(기준 시각, 순위)는 노트북 값으로 덮습니다 — 시즌 소급(`season_from`)이
-    노트북에서 나중에 바뀌어도 따라오게. 메인 PC 의 다른 줄은 지우지 않습니다. 트랜잭션은 부르는 쪽이."""
-    before_h = conn.execute("SELECT COUNT(*) FROM elo_hourly").fetchone()[0]
-    before_c = conn.execute("SELECT COUNT(*) FROM elo_cut_hourly").fetchone()[0]
-    bad = 0
-    for r in data.get("rows") or []:
-        try:
-            conn.execute(
-                "INSERT INTO elo_hourly (ouid, taken_at, season_from, elo, rank, team_value, win, draw, lose) "
-                "VALUES (:ouid, :taken_at, :season_from, :elo, :rank, :team_value, :win, :draw, :lose) "
-                "ON CONFLICT (ouid, taken_at) DO UPDATE SET season_from = excluded.season_from, elo = excluded.elo, "
-                "rank = excluded.rank, team_value = excluded.team_value, win = excluded.win, draw = excluded.draw, lose = excluded.lose",
-                {k: r.get(k) for k in ("ouid", "taken_at", "season_from", "elo", "rank", "team_value", "win", "draw", "lose")})
-        except (sqlite3.IntegrityError, AttributeError):
-            bad += 1      # 한 줄이 깨져도 나머지는 넣는다
-    for c in data.get("cuts") or []:
-        try:
-            conn.execute(
-                "INSERT INTO elo_cut_hourly (taken_at, rank, season_from, elo) VALUES (:taken_at, :rank, :season_from, :elo) "
-                "ON CONFLICT (taken_at, rank) DO UPDATE SET season_from = excluded.season_from, elo = excluded.elo",
-                {k: c.get(k) for k in ("taken_at", "rank", "season_from", "elo")})
-        except (sqlite3.IntegrityError, AttributeError):
-            bad += 1
-    return {"rows_new": conn.execute("SELECT COUNT(*) FROM elo_hourly").fetchone()[0] - before_h,
-            "cuts_new": conn.execute("SELECT COUNT(*) FROM elo_cut_hourly").fetchone()[0] - before_c, "bad": bad}
+    """노트북 기록 → 메인 PC fifa.db(`trackshare.import_export` — 노트북 값이 정본 · 지운 시각 이하는 거름). 트랜잭션은 부르는 쪽이."""
+    return trackshare.import_export(conn, data)
 
 
 def status_line(data: dict | None, why: str, now: datetime) -> str:
-    if data is None:
-        return {"missing": "노트북 기록 파일이 아직 없습니다", "broken": "노트북 기록 파일을 읽지 못했습니다",
-                "format": "노트북 기록 파일의 형식 판을 모릅니다(수집기와 이 PC 의 판이 다릅니다)"}.get(why, why)
-    st = data.get("status") or {}
-    last = max((r.get("taken_at") or "" for r in data.get("rows") or []), default="")
-    parts = [f"파일 {data.get('written_at')}", f"마지막 기록 {last or '없음'}", f"기록 {len(data.get('rows') or [])}줄",
-             f"따라가기 {len(data.get('tracked') or [])}명"]
-    if st:
-        parts.append(f"마지막 바퀴 {st.get('state')} {st.get('ok')}/{st.get('total')}")
-    if data.get("off"):
-        parts.append(f"스스로 멈춤({data['off']})")
-    try:
-        if now - datetime.fromisoformat(str(data.get("written_at"))) > timedelta(hours=STALE_H):
-            parts.append(f"{STALE_H}시간 넘게 새 파일이 없습니다 — 꺼졌을 수 있습니다")
-    except ValueError:
-        pass
-    return " · ".join(parts)
+    return trackshare.status_line(data, why, now, STALE_H)
 
 
 def _laptop(*args: str, check: bool = True) -> subprocess.CompletedProcess:

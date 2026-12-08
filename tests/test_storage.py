@@ -21,6 +21,7 @@ import watchdog  # noqa: E402 — 109 J8 · config 보다 먼저(FIFA_NO_CRED)
 import config
 import storage
 import store
+import trackshare
 import traitcollect as tc
 import watchdog
 
@@ -78,7 +79,11 @@ def test_reset_db_keeps_only_listed_rows():
             assert conn.execute("SELECT COUNT(*) FROM matches").fetchone()[0] == 0
             assert conn.execute("SELECT COUNT(*) FROM accounts").fetchone()[0] == 0
             assert conn.execute("SELECT COUNT(*) FROM card_tries").fetchone()[0] == 0
-            assert store.trade_state(conn) == {"key_fp": "fp1"}, "키 지문 밖 trade_state 가 남았다(my_ouid·predict_final·커서)"
+            ts = store.trade_state(conn)
+            cleared = ts.pop(trackshare.CLEARED_KEY, None)
+            assert ts == {"key_fp": "fp1"}, "키 지문 밖 trade_state 가 남았다(my_ouid·predict_final·커서)"
+            # 138 조각 ② 2판 [상]2 — 지운 시각을 새로 적어 노트북 기록을 가져올 때 지운 줄이 되살아나지 않게
+            assert cleared and cleared >= datetime.now().replace(microsecond=0).isoformat()[:10], cleared
             assert store.budget_used(conn, "2026-10-20", "trait_web") == 7, "하루 계수가 지워졌다 — 상한이 풀린다"
             # 63 M1 — 표시가 지워져 날 다시 세기가 한 번 더 돌지만 match_squads 도 비었으니 빈 표에서 바로 끝난다
             assert store.fix_squad_days(conn) and store.SQUAD_DAY_FIX_KEY in store.trade_state(conn)

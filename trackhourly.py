@@ -28,6 +28,7 @@ import config
 import ranker
 import store
 import trackseason
+import trackshare
 
 REF_KEY = "track_hourly_ref"          # JSON {"ref", "round", "failed", "season_from"} — 처리한 기준 시각(R2)
 STATUS_KEY = "track_hourly_status"    # JSON — [정보] 상태 한 줄 재료(M11)
@@ -424,6 +425,7 @@ def clear(conn: sqlite3.Connection) -> None:
     prev = load_ref_state(conn)
     if prev:
         _save_ref(conn, prev["ref"], MAX_ROUNDS, [], None)
+    trackshare.mark_cleared(conn, datetime.now())   # 노트북 기록을 가져올 때 지운 줄이 되살아나지 않게(138 조각 ② 2판 [상]2)
     conn.commit()
 
 
