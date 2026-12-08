@@ -65,6 +65,8 @@ jobs:
         run: python tests/test_dev_archive.py
       - name: 게임 중 수집 멈춤(가짜 프로세스 목록)
         run: python tests/test_gameguard.py
+      - name: 노트북 1시간 수집기(가짜 노트북·가짜 넥슨)
+        run: python tests/test_laptop_track.py
       - name: 표 칸 그림
         run: python tests/test_icons.py
       - name: 표 정렬 골든(73단계)
