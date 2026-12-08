@@ -335,15 +335,24 @@ def _pull_export(tmpdir: Path) -> tuple[dict | None, str]:
 
 
 def deploy() -> None:
+    # 소스는 scp 로 — laptop.js push 는 내용을 명령줄에 실어서 100KB 넘는 파일(config.py 등)이 윈도우 명령줄 한도에 걸렸다(12-09).
+    # 노트북 쪽 경로가 영문이라 한글 경로 문제는 없다. 이 PC 쪽은 ROOT 에서 상대 경로로 넘긴다.
+    _laptop("exec", "--", f"New-Item -ItemType Directory -Force \"$env:USERPROFILE\\{LAPTOP_DIR.replace('/', chr(92))}\\src\\tools\" | Out-Null")
     for rel in DEPLOY_FILES:
-        _laptop("push", str(ROOT / rel), f"{LAPTOP_DIR}/src/{rel}")
+        p = subprocess.run(["scp", "-q", rel, f"laptop:{LAPTOP_DIR}/src/{rel}"], cwd=str(ROOT), capture_output=True,
+                           text=True, encoding="utf-8", errors="replace")
+        if p.returncode != 0:
+            raise SystemExit(f"[FAIL] scp {rel}: {p.stderr.strip()[-300:]}")
     print(f"[OK] 소스 {len(DEPLOY_FILES)}개")
     pk = " ".join(PACKAGES)
-    print(_laptop("exec", "--", f"python -m pip install --user --disable-pip-version-check -q {pk}; "
-                  "python -c \"import requests, dotenv, orjson; print('[OK] 패키지')\"").stdout.strip())
+    p = _laptop("exec", "--", f"python -m pip install --user --disable-pip-version-check --no-warn-script-location -q {pk} 2>$null; "
+                "python -c \"import requests, dotenv, orjson; print('packages-ok')\"", check=False)
+    if "packages-ok" not in p.stdout:   # pip 경고가 표준 오류로 나와 종료 코드만으로는 못 가른다 — 실제 import 로 판정
+        raise SystemExit(f"[FAIL] 패키지: {(p.stdout + p.stderr).strip()[-300:]}")
+    print("[OK] 패키지")
     src = f"$env:USERPROFILE\\{LAPTOP_DIR.replace('/', chr(92))}\\src"
     ps = (f"$py = (Get-Command python).Source; $pyw = Join-Path (Split-Path $py) 'pythonw.exe'; if (-not (Test-Path $pyw)) {{ $pyw = $py }}; "
-          f"$a = New-ScheduledTaskAction -Execute $pyw -Argument ('\"' + '{src}\\tools\\laptop_track.py' + '\" --run') -WorkingDirectory \"{src}\"; "
+          f"$a = New-ScheduledTaskAction -Execute $pyw -Argument ('\"' + \"{src}\\tools\\laptop_track.py\" + '\" --run') -WorkingDirectory \"{src}\"; "
           "$t = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME; "
           "$s = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries "
           "-MultipleInstances IgnoreNew -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 5); "
