@@ -115,6 +115,27 @@ CREATE TABLE IF NOT EXISTS elo_track (
     nickname   TEXT,
     added_at   TEXT NOT NULL
 );
+-- 따라가기 1시간 기록(137) — elo_history 에 넣지 않는다(출처를 안 가리는 일별 소비처가 바뀐다 · R3). 시각은 넥슨 기준 시각.
+-- season_from = 그 줄이 든 시즌을 연 기준 시각(trackseason 이 정한다 · 소급하면 바뀐다) · 지우는 길은 [기록 지우기] 하나
+CREATE TABLE IF NOT EXISTS elo_hourly (
+    ouid        TEXT NOT NULL,
+    taken_at    TEXT NOT NULL,
+    season_from TEXT NOT NULL,
+    elo         REAL,
+    rank        INTEGER,
+    team_value  INTEGER,
+    win         INTEGER,
+    draw        INTEGER,
+    lose        INTEGER,
+    PRIMARY KEY (ouid, taken_at)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS elo_cut_hourly (
+    taken_at    TEXT NOT NULL,
+    rank        INTEGER NOT NULL,
+    season_from TEXT NOT NULL,
+    elo         REAL,
+    PRIMARY KEY (taken_at, rank)
+) WITHOUT ROWID;
 -- 시즌 말 순위 예측 기록(1.3.1) — 계정마다 하루 한 줄(그날 마지막). 원본이 14일 뒤 지워져 시즌 중 예측을 나중에 다시
 -- 만들 수 없으므로 남겨 두고, 시즌이 끝나면 tools/check_predictions.py 가 실제 최종 순위와 대조한다
 CREATE TABLE IF NOT EXISTS predictions (
@@ -388,7 +409,8 @@ RESET_KEEP = {"api_budget": "", "seasons": "", "teamcolor_meta": "", "teamcolor_
 RESET_WIPE = ("matches", "match_players", "accounts", "team_colors", "elo_history", "elo_track", "predictions",
               "trades", "trades_prev", "card_prices", "card_info", "ranker_stats", "squad_owner", "squad_match",
               "match_squads", "ranker_squads", "ranker_matches", "owner_dist_state", "owner_dist_done", "owner_dist",
-              "trait_squads", "card_extra", "card_tries", "card_price_days", "my_traits", "detail_retry", "notes")
+              "trait_squads", "card_extra", "card_tries", "card_price_days", "my_traits", "detail_retry", "notes",
+              "elo_hourly", "elo_cut_hourly")
 # [저장 공간] 의 카드 정보(51 — K9 ②) · 구단주 분포·랭커 픽(K9 ⑥ — 크기만 · 지우기는 기존 purge 함수)
 CARD_TABLES = ("card_extra", "card_tries", "card_price_days")
 DIST_TABLES = ("owner_dist_state", "owner_dist_done", "owner_dist", "ranker_squads", "ranker_matches", "trait_squads")

@@ -625,7 +625,7 @@ def check_raw_time(srcs: dict[str, str], allow: dict = RAW_TIME_ALLOW) -> list[s
 
 # ── SQL 실행 계획 ────────────────────────────────────────────────────────────
 
-SQL_FILES = ("store.py", "rankcollect.py", "rankerpick.py", "rankmeta.py", "cardcollect.py", "squadcmp.py")
+SQL_FILES = ("store.py", "rankcollect.py", "rankerpick.py", "rankmeta.py", "cardcollect.py", "squadcmp.py", "trackseason.py")
 
 
 def collect_sql() -> dict[str, set[str]]:
@@ -761,6 +761,11 @@ def _drive_uncovered() -> None:
             store.today_payloads(conn, "a", 50, "2026-01-01 00:00:00", "2026-01-02 00:00:00")   # 109 J10 트레이 오늘 전적 — test_today_line 도 부른다
             store.load_notes(conn)                              # 109 내 메모 — test_notes·화면 스모크가 부른다
             store.load_card_extras(conn, [1])
+            import trackseason                                  # 137 1시간 기록 시즌 가르기 — test_trackseason 이 부른다
+            trackseason.judge(conn, "2026-10-28T07:00:00", 1.0, None)
+            conn.execute("INSERT INTO elo_hourly (ouid, taken_at, season_from) VALUES ('a', '2026-10-30T09:00:00', '2026-10-01T00:00:00')")
+            trackseason.backfill(conn, ["2026-10-29"])
+            trackseason.clear(conn)
             store.list_accounts(conn)
             store.load_details_by_ids(conn, ["a", "b"])
             store.load_seasons(conn)
