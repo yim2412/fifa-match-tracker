@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from datetime import datetime
 
 from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import (QColor, QFont, QFontMetrics, QPainter,
@@ -134,6 +135,13 @@ class _Chart(QWidget):
     def leaveEvent(self, event) -> None:
         QToolTip.hideText()
         super().leaveEvent(event)
+
+
+def _span_days(a, b) -> float:
+    """가로축 간격(일) — 날짜면 정수 일(예전 그대로 · 기본 그림이 얼린 사본과 같게), 시각이면 초까지(137 [시간별])."""
+    if isinstance(a, datetime):
+        return (b - a).total_seconds() / 86400
+    return (b - a).days
 
 
 def _smooth_path(pts: list[QPointF], top: float, bottom: float) -> QPainterPath:
@@ -292,7 +300,9 @@ class AreaTrendChart(_Chart):
       ma         두 번째 선(이동평균) — 점마다 값, None 이면 끊긴다
       counts     선 뒤 회색 막대로 점마다 경기 수 + 가장 큰 값만 숫자
       ref_series [(이름, [(날짜, 값)], 색)] — 날짜에 따라 움직이는 계단선(x_dates 필요)
-      x_dates    점마다 날짜 — 주면 x 를 날짜 간격으로(빈 날이 순번 간격으로 찌그러지지 않게)
+      x_dates    점마다 날짜 — 주면 x 를 날짜 간격으로(빈 날이 순번 간격으로 찌그러지지 않게).
+                 datetime 이면 시각 간격(137 [시간별] · ref_series 의 키도 datetime 으로)
+      gaps       선을 끊는 자리 — i 면 점 i−1 과 i 사이를 잇지 않는다(본 선·순위 점선). 그 사이에 마우스를 올리면 gap_tip
       weak       점마다 표본 부족 여부 — 참인 점은 빈 고리로 흐리게, 최고·최저 표시에서 뺀다(1.4.1 평점 추이)
       avg_weights 점마다 평균선의 무게 — 승률이면 승률 분모(rated · 2.6.1 A6). 없으면 경기 수.
                  섞인 묶음은 무승부가 분모 밖이라, 경기 수로 가중하면 평균선이 표의 승률과 어긋난다
@@ -339,6 +349,8 @@ class AreaTrendChart(_Chart):
         self._hover_i: int | None = None
         self._hover_xs: list[float] = []
         self._tail: list[str] = []
+        self._gaps: frozenset = frozenset()
+        self._gap_tip = ""
 
     def set_data(self, points: list[tuple[str, float, int | None]], *, axis: Axis = PCT_AXIS,
                  avg: bool = True, baseline: float | None = None, ma: list[float | None] | None = None,
@@ -347,8 +359,11 @@ class AreaTrendChart(_Chart):
                  avg_weights: list[int] | None = None, ranks: list[int | None] | None = None,
                  band: list[tuple[float, float] | None] | None = None, color: str | None = None,
                  legend=(), headline: str | None = None, ma_color: str | None = None, ma_dashed: bool = False,
-                 tips: list[str] | None = None, hover_line: bool = False, x_tail: list[str] | None = None) -> None:
+                 tips: list[str] | None = None, hover_line: bool = False, x_tail: list[str] | None = None,
+                 gaps=(), gap_tip: str = "") -> None:
         self._points = list(points)
+        self._gaps = frozenset(i for i in gaps if 0 < i < len(self._points))
+        self._gap_tip = gap_tip
         self._tail = list(x_tail or [])
         if self._tail and x_dates is not None:
             raise ValueError("x_tail 은 x_dates 와 같이 못 쓴다")
@@ -439,7 +454,17 @@ class AreaTrendChart(_Chart):
             pad = self._count_bar_w(xs) / 2
             xs = self._x_positions(ml + pad, max(plot_w - 2 * pad, 1))
         pts =[QPointF(x, y_of(v)) for x, (_, v, _) in zip(xs, self._points)]
-        line = _smooth_path(pts, top, bottom)
+        if self._gaps:                      # 빈칸에서 끊은 토막마다 곡선(137) — 안 쓰면 예전 한 줄 그대로
+            line = QPainterPath()
+            cuts = [0, *sorted(self._gaps), n]
+            for a, b in zip(cuts, cuts[1:]):
+                seg = _smooth_path(pts[a:b], top, bottom)
+                if b - a == 1:              # 혼자인 점 — 아주 짧은 선이라도 둬야 둥근 끝이 점으로 보인다
+                    seg.lineTo(pts[a] + QPointF(0.01, 0))
+                line.addPath(seg)
+            self.marks["segments"] = len(cuts) - 1
+        else:
+            line = _smooth_path(pts, top, bottom)
 
         # 뒤에서 앞으로: 경기 수 막대 → 띠 → 기준 계단선 → 이동평균 → 순위 점선 → 본 선
         if self._counts:
@@ -582,6 +607,12 @@ class AreaTrendChart(_Chart):
         else:
             mids = [(a + b) / 2 for a, b in zip(xs, xs[1:])]
             bands = [(a, max(b - a, 1)) for a, b in zip([ml] + mids, mids + [ml + plot_w])]
+        for i in sorted(self._gaps):        # 끊긴 자리 가운데 — 점 띠보다 먼저 넣는다(앞 것이 이긴다)
+            a, b = xs[i - 1] + DOT_R + 2, xs[i] - DOT_R - 2
+            if b > a:
+                self._hits.append((QRectF(a, top, b - a, foot - top), self._gap_tip))
+        if self._gaps:
+            self.marks["gap_hits"] = len(self._hits)
         for i, ((lb, v, games), (bx, bw)) in enumerate(zip(self._points, bands)):
             tip = f"{lb} · {ax.name} {ax.text(v)}"
             if self._ma is not None and self._ma[i] is not None:
@@ -637,8 +668,8 @@ class AreaTrendChart(_Chart):
         """점마다 x — 날짜가 있으면 날짜 간격, 없으면 순번 간격."""
         if self._x_dates is not None:
             d0 = self._x_dates[0]
-            span = (self._x_dates[-1] - d0).days
-            return [left + (width * (d - d0).days / span if span else width / 2) for d in self._x_dates]
+            span = _span_days(d0, self._x_dates[-1])
+            return [left + (width * _span_days(d0, d) / span if span else width / 2) for d in self._x_dates]
         n = len(self._points) + len(self._tail)
         return [left + (width * i / (n - 1) if n > 1 else width / 2) for i in range(n)]
 
@@ -695,7 +726,10 @@ class AreaTrendChart(_Chart):
         pen.setStyle(Qt.PenStyle.DashLine)
         p.setPen(pen)
         segs, seg = [], []
-        for x, r in zip(xs, self._ranks):
+        for i, (x, r) in enumerate(zip(xs, self._ranks)):
+            if i in self._gaps and seg:     # 빈칸(137)에서도 끊는다
+                segs.append(seg)
+                seg = []
             if not r:
                 if seg:
                     segs.append(seg)
@@ -724,12 +758,12 @@ class AreaTrendChart(_Chart):
             self.marks["ref"] = [(name, "no-dates", "") for name, _, _ in self._refs]
             return []
         d0, dn = self._x_dates[0], self._x_dates[-1]
-        span = (dn - d0).days
+        span = _span_days(d0, dn)
 
         def x_of(d) -> float:
             if not span:
                 return ml + plot_w / 2
-            return min(max(ml + plot_w * (d - d0).days / span, ml), ml + plot_w)
+            return min(max(ml + plot_w * _span_days(d0, d) / span, ml), ml + plot_w)
 
         ends = []
         for name, series, color in self._refs:
@@ -748,6 +782,8 @@ class AreaTrendChart(_Chart):
                 path.lineTo(x_of(d1), y_of(v1))
             path.lineTo(ml + plot_w, y_of(steps[-1][1]))
             p.strokePath(path, pen)
+            if isinstance(d0, datetime):     # 시각 축만(137) — 날짜 축은 marks 도 얼린 사본과 같게
+                self.marks.setdefault("ref_x", {})[name] = [x_of(d) for d, _v in steps]
             ends.append((name, steps[-1][1]))
         return ends
 

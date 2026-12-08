@@ -77,6 +77,7 @@ import tactics
 import teamcolor
 import theme as T
 import trackhourly
+import trackseason
 import tradecollect
 import trait_codes
 import traitcollect
@@ -1935,6 +1936,48 @@ class EloLoader(Worker):
             tuple(t["nickname"] or t["ouid"][:8] for t in tl), club, scores, bands))
 
 
+@dataclass
+class HourlySeries:
+    """HourlyLoader 가 읽은 1시간 기록(137 [시간별]) — 가장 늦은 시즌(`season_from` · N18 전체 기준) 것만."""
+    req: int
+    points: list[dict]                        # hourly_points — 오래된 것부터
+    cuts: dict                                # {순위: [(datetime, 점수)]} — ELO_CUT_LINES 만
+    season_from: str | None = None
+
+
+class HourlyLoader(Worker):
+    """1시간 기록만 읽는 가벼운 로더(137 N1) — 1시간 바퀴가 끝날 때마다 EloLoader 를 다시 띄우면 화면 키 12개 무효화와 예측까지
+    돌아서, [시간별] 재료만 따로 읽는다. 쓰지 않지만 지우기 걸쇠에 같이 걸리게 WRITES 는 EloLoader 와 같다."""
+    WRITES = frozenset({STORE_FIFA})
+    hourly_ready = Signal(str, object)   # ouid, HourlySeries — PyQt 규칙 8
+
+    def __init__(self, ouid: str, req: int):
+        super().__init__()
+        self._ouid, self._req = ouid, req
+        self._cancel = False
+
+    def cancel(self) -> None:
+        self._cancel = True
+
+    def run(self) -> None:
+        pts, cuts, sf = [], {}, None
+        try:
+            conn = store.open_db(config.DB_PATH)
+            try:
+                sf = trackseason.latest_from(conn)
+                if sf is not None:
+                    pts = hourly_points(store.elo_hourly_rows(conn, self._ouid, sf))
+                    for rank, series in store.elo_cut_hourly_rows(conn, sf, config.ELO_CUT_LINES).items():
+                        cuts[rank] = [(datetime.fromisoformat(t), e) for t, e in series]
+            finally:
+                conn.close()
+        except (sqlite3.Error, ValueError):
+            pass   # 못 읽으면 [시간별] 을 끈다 — 다음 바퀴 끝에 다시 읽는다
+        if self._cancel:
+            return
+        self.hourly_ready.emit(self._ouid, HourlySeries(self._req, pts, cuts, sf))
+
+
 class PredictWorker(Worker):
     """시즌 말 순위 예측(1.3.1 · predict.py) — EloLoader 가 끝난 뒤 그 계정으로. rank.db 는 읽기 전용(없으면 만들지 않음).
     숫자를 내면 fifa.db predictions 에 그날 한 줄(시즌 뒤 대조용). 계산 예외는 그 구역만 "계산하지 못했습니다"."""
@@ -2685,6 +2728,33 @@ def team_value_daily(rows: list[dict], start: datetime) -> list[tuple[date, int,
         if cur is None or t >= cur[0]:
             by_day[t.date()] = (t, int(v))
     return [(d, by_day[d][1], min(vals[d]), max(vals[d]), len(vals[d])) for d in sorted(by_day)]
+
+
+# [시간별] 빈칸 말풍선(137 M10) — 앱 탓으로만 읽히지 않게 넥슨 쪽 까닭을 같이
+HOURLY_GAP_TIP = "기록이 없는 시간입니다. 넥슨 랭킹이 갱신되지 않았거나 앱이 꺼져 있었습니다"
+HOURLY_OFF_TIP = "1시간 기록이 아직 없습니다. [정보]에서 1시간 기록을 켜고 이 구단주를 따라가면 쌓입니다"
+
+
+def hourly_points(rows: list[dict]) -> list[dict]:
+    """1시간 기록 줄(store.elo_hourly_rows) → 점(at = 넥슨 기준 시각). 시각을 못 읽는 줄은 건너뛴다."""
+    out = []
+    for r in rows:
+        try:
+            t = datetime.fromisoformat(r["taken_at"])
+        except (TypeError, ValueError, KeyError):
+            continue
+        out.append({**r, "at": t})
+    return out
+
+
+def hourly_gaps(times: list[datetime]) -> list[int]:
+    """선을 끊는 자리 — 앞 점과 `TRACK_GAP_H` 시간 넘게 벌어진 점의 번호(137 — 그 이하는 잇는다 · 넥슨이 밤에 건너뛴 시간)."""
+    return [i for i in range(1, len(times))
+            if (times[i] - times[i - 1]).total_seconds() > config.TRACK_GAP_H * 3600]
+
+
+def hourly_label(t: datetime) -> str:
+    return f"{t:%m/%d %H시}"
 
 
 def team_value_spikes(vals: list[float]) -> set[int]:
@@ -4210,7 +4280,10 @@ class MainWindow(QMainWindow):
         self._elo: dict[str, EloSeries] = {}
         self._elo_req: dict[str, int] = {}
         self._elo_workers: list[EloLoader] = []
-        self._pred: dict = {}                       # ouid → Prediction (EloLoader 뒤 PredictWorker 가 채운다)
+        self._hourly: dict[str, HourlySeries] = {}  # 137 [시간별] — 요청 번호 규칙은 _elo 와 같다
+        self._hourly_req: dict[str, int] = {}
+        self._hourly_workers: list[HourlyLoader] = []
+        self._pred: dict = {}                      # ouid → Prediction (EloLoader 뒤 PredictWorker 가 채운다)
         self._pred_req: dict[str, int] = {}
         self._pred_workers: list[PredictWorker] = []
         # 연승·연패 우연 기준(A3) — 마지막으로 끝난 (캐시 키, 결과). 키가 지금 경기 목록과 같을 때만 쓴다
@@ -4811,10 +4884,12 @@ class MainWindow(QMainWindow):
         sched.dist_changed.connect(self.refresh_owner_dist_views)   # 새 done 분포 — 칩·문장 다시(PyQt 7: _invalidate)
 
     def attach_track_sched(self, sched: TrackHourlyScheduler) -> None:
-        """1시간 기록 예약(137)도 창 밖(tray.AppShell)에 산다. 창은 스스로 끈 알림만 받는다(그래프 다시 그리기는 조각 ③).
+        """1시간 기록 예약(137)도 창 밖(tray.AppShell)에 산다. 창은 스스로 끈 알림과 바퀴 끝(그래프 [시간별] 다시 읽기 · N1)을 받는다.
         위험 문구 판이 올라 꺼진 것으로 보이면 창을 열 때 한 번 알린다(N13)."""
         self._track_sched = sched
         sched.switched_off.connect(self._on_track_hourly_off)
+        sched.finished.connect(self._on_track_round)
+        sched.cleared.connect(self._on_track_cleared)
         if config.track_hourly_stale():
             self.statusBar().showMessage(notice.TRACK_HOURLY_TEXTS["stale"], 0)
 
@@ -5878,6 +5953,7 @@ class MainWindow(QMainWindow):
         self.btn_elo_track.setStyleSheet(T.OUTLINE_BUTTON_QSS)
         self.btn_elo_track.clicked.connect(self._on_elo_track_clicked)
         self.seg_elo = self._day_hour_switch()
+        self.seg_elo.changed.connect(lambda _i: self._on_elo_hour_switch())
         # 지난 시즌과 견주기 — 가로축을 시즌 시작부터 N일째로 바꿔 두 시즌 점수를 겹친다(sessions.elo_pace)
         self.seg_elo_cmp = Segmented(["이번 시즌", "지난 시즌과 견주기"])
         self.seg_elo_cmp.changed.connect(lambda _i: self._on_elo_cmp_changed())
@@ -5985,6 +6061,7 @@ class MainWindow(QMainWindow):
         tv = QVBoxLayout(self.gb_team_value)
         self.lb_team_value_note = self._note_label()
         self.seg_team_value = self._day_hour_switch()
+        self.seg_team_value.changed.connect(lambda _i: self._on_team_value_hour_switch())
         row = QHBoxLayout()
         row.addWidget(self.lb_team_value_note, 1)
         row.addWidget(self.seg_team_value, 0, Qt.AlignmentFlag.AlignTop)
@@ -6004,9 +6081,9 @@ class MainWindow(QMainWindow):
 
     @staticmethod
     def _day_hour_switch() -> Segmented:
-        """[일별 | 시간별] — 시간별은 자리만(66 E6 · 10-25 사용자 "추천대로"): 하루 몇 점뿐이라 시간별이라 부르면 거짓."""
+        """[일별 | 시간별] — 시간별은 1시간 기록(137)이 있는 계정만 켜진다(_render_hourly_switches · 처음엔 꺼 둔다)."""
         seg = Segmented(["일별", "시간별"])
-        seg.set_option_enabled(1, False, "시간별 기록은 아직 모으지 않습니다")
+        seg.set_option_enabled(1, False, HOURLY_OFF_TIP)
         return seg
 
     def _build_calendar_tab(self) -> QWidget:
@@ -17285,6 +17362,93 @@ class MainWindow(QMainWindow):
         w.elo_ready.connect(self._on_elo_ready)
         self._elo_workers.append(w)
         w.start()
+        self._load_hourly(ouid)
+
+    def _load_hourly(self, ouid: str | None = None) -> None:
+        """HourlyLoader(137 N1) — 계정을 열 때(_load_elo) · 1시간 바퀴가 줄을 적었을 때 · [기록 지우기] 뒤."""
+        ouid = ouid or self._ouid
+        if not ouid:
+            return
+        self._hourly_workers = [w for w in self._hourly_workers if w.isRunning()]
+        req = self._hourly_req.get(ouid, 0) + 1
+        self._hourly_req[ouid] = req
+        w = HourlyLoader(ouid, req)
+        w.hourly_ready.connect(self._on_hourly_ready)
+        self._hourly_workers.append(w)
+        w.start()
+
+    def _on_hourly_ready(self, ouid: str, data) -> None:
+        if data is None or data.req != self._hourly_req.get(ouid):
+            return
+        self._hourly[ouid] = data
+        if ouid == self._ouid:
+            self.lb_elo_note.setText(self._elo_note(self._elo.get(ouid), self._elo_points()))
+            self.lb_elo_note.setVisible(bool(self.lb_elo_note.text()))
+            self._render_hourly_switches()
+            self._draw_elo_chart()
+            self._draw_team_value_chart()
+
+    def _hourly_points(self) -> list[dict]:
+        data = self._hourly.get(self._ouid) if self._ouid else None
+        return data.points if data is not None else []
+
+    def _render_hourly_switches(self) -> None:
+        """[일별 | 시간별] — 지금 계정의 1시간 기록 점이 둘 이상일 때만 켠다(N2). 꺼지면 [일별] 로 돌린다.
+        구단가치는 값이 있는 점만 센다. 확대 막대는 고른 쪽의 점으로 다시 단다."""
+        pts = self._hourly_points()
+        for seg, n in ((self.seg_elo, len(pts)),
+                       (self.seg_team_value, sum(1 for p in pts if p.get("team_value")))):
+            ok = n >= 2
+            seg.blockSignals(True)
+            seg.set_option_enabled(1, ok, "" if ok else HOURLY_OFF_TIP)
+            if not ok:
+                seg.set_current(0)
+            seg.blockSignals(False)
+        self._set_elo_zoom_labels()
+        self._set_team_value_zoom_labels()
+
+    def _elo_hourly_on(self) -> bool:
+        """[시간별] 을 골랐나 — 견주기(늘 일별 · N2)는 부르는 쪽이 먼저 가른다."""
+        return self.seg_elo.current() == 1
+
+    def _set_elo_zoom_labels(self) -> None:
+        if self._elo_hourly_on():
+            pts = self._hourly_points()
+            self.zoom_elo.set_labels([hourly_label(p["at"]) for p in pts], (self._ouid, "h"))
+        else:
+            pts = self._elo_points()
+            self.zoom_elo.set_labels([p["at"].strftime("%m/%d") for p in pts], self._ouid)
+        if self.seg_elo_cmp.current() == 0:
+            self.zoom_elo.setVisible(len(pts) >= 3)
+
+    def _tv_hourly(self) -> list[dict]:
+        return [p for p in self._hourly_points() if p.get("team_value")]
+
+    def _set_team_value_zoom_labels(self) -> None:
+        if self.seg_team_value.current() == 1:
+            labels = [hourly_label(p["at"]) for p in self._tv_hourly()]
+            key = (self._ouid, "h")
+        else:
+            labels, key = [f"{t[0]:%m/%d}" for t in getattr(self, "_tv_points", [])], self._ouid
+        self.zoom_team_value.set_labels(labels, key)
+        self.zoom_team_value.setVisible(len(labels) >= 3)
+
+    def _on_elo_hour_switch(self) -> None:
+        self._set_elo_zoom_labels()
+        self._draw_elo_chart()
+
+    def _on_team_value_hour_switch(self) -> None:
+        self._set_team_value_zoom_labels()
+        self._draw_team_value_chart()
+
+    def _on_track_round(self, res) -> None:
+        """1시간 바퀴가 끝났다 — 줄을 적었으면 [시간별] 재료만 다시 읽는다(N1 · 화면 키 무효화·예측은 안 돈다)."""
+        if getattr(res, "wrote", False) and self._ouid:
+            self._load_hourly(self._ouid)
+
+    def _on_track_cleared(self, ok: bool) -> None:
+        if ok and self._ouid:
+            self._load_hourly(self._ouid)
 
     def _opp_score_matches(self, ouid: str) -> list | None:
         """57 K3 — EloLoader 에 줄 [(match_id, 경기 시각, 상대)]. 관문 미달·지금 계정이 아니면 None(그 읽기를 안 한다).
@@ -17375,7 +17539,7 @@ class MainWindow(QMainWindow):
         report = score_report_lines(pts, data.rows if data else [], self._season_wins(), data.club if data else None, start)
         self.lb_elo_report.setText("<br>".join(report))
         self.lb_elo_report.setVisible(bool(report))
-        self.zoom_elo.set_labels([p["at"].strftime("%m/%d") for p in pts], self._ouid)
+        self._render_hourly_switches()   # 확대 막대 글자도 여기서(일별·시간별 중 고른 쪽)
         has_seasons = bool(self._rank_seasons)
         self.seg_elo_cmp.set_option_enabled(1, has_seasons, "" if has_seasons else "시즌표가 없어 시즌끼리 견줄 수 없습니다")
         if not has_seasons:
@@ -17416,7 +17580,10 @@ class MainWindow(QMainWindow):
         cmp = self.seg_elo_cmp.current() == 1
         if not cmp:                          # 견주기 제목은 기준(진행률·일수)을 아는 _draw_elo_compare 가 단다
             self.gb_elo.setTitle(self._elo_title)
-        self.zoom_elo.setVisible(not cmp and len(self._elo_points()) >= 3)
+        if cmp:
+            self.zoom_elo.setVisible(False)
+        else:
+            self._set_elo_zoom_labels()      # 견주기에서 돌아오면 [시간별] 글자로(견주기는 늘 일별 · N2)
         if not cmp:
             self.zoom_elo_cmp.setVisible(False)   # 견주기면 _draw_elo_compare 가 점 수로 정한다
             self.elo_span_shown = None
@@ -17436,6 +17603,9 @@ class MainWindow(QMainWindow):
             self._draw_elo_compare()
             return
         self.elo_pace_shown = None
+        if self._elo_hourly_on():
+            self._draw_elo_hourly()
+            return
         data = self._elo.get(self._ouid) if self._ouid else None
         lo, hi = self.zoom_elo.span()
         pts = self._elo_points()[lo:hi + 1]
@@ -17467,6 +17637,44 @@ class MainWindow(QMainWindow):
             band=band, legend=legend, headline=f"{self._elo_points()[-1]['elo']:,.2f}")
         self.lb_elo_band.setVisible(any(band))
         self.elo_chart.setToolTip(self._elo_cut_tip(data))
+
+    def _draw_elo_hourly(self) -> None:
+        """[시간별](137) — 1시간 기록 점(넥슨 기준 시각) · 1시간 컷 계단선 · `TRACK_GAP_H` 넘는 빈칸에서 선을 끊는다.
+        등급 글·리포트·견주기는 일별 점 그대로(N2)."""
+        hd = self._hourly.get(self._ouid) if self._ouid else None
+        lo, hi = self.zoom_elo.span()
+        pts = (hd.points if hd else [])[lo:hi + 1]
+        self.lb_elo_band.setVisible(False)
+        if len(pts) < 2:
+            self.elo_chart.set_data([])
+            self.elo_chart.setVisible(False)
+            return
+        self.elo_chart.setVisible(True)
+        refs = [(f"{rank:,}위", hd.cuts[rank], T.CHART_NEUTRAL if i else T.CHART_CUT)
+                for i, rank in enumerate(config.ELO_CUT_LINES) if hd.cuts.get(rank)]
+        vals = [p["elo"] for p in pts if p.get("elo") is not None]
+        pts = [p for p in pts if p.get("elo") is not None]
+        if len(pts) < 2:
+            self.elo_chart.set_data([])
+            self.elo_chart.setVisible(False)
+            return
+        axis = charts.Axis.fit_grid(vals)
+        ranks = [p.get("rank") or None for p in pts]
+        tips = []
+        for p in pts:
+            tip = f"{hourly_label(p['at'])} · {axis.name} {axis.text(p['elo'])}"
+            if p.get("rank"):
+                tip += f" · {p['rank']:,}위"
+            if p.get("win") is not None:
+                tip += f" · 시즌 {p['win']}승 {p.get('draw') or 0}무 {p.get('lose') or 0}패"
+            tips.append(tip)
+        legend = [("점수", T.CHART_LINE, False)] + ([("순위", T.CHART_RANK, True)] if any(ranks) else [])
+        times = [p["at"] for p in pts]
+        self.elo_chart.set_data([(hourly_label(t), p["elo"], None) for t, p in zip(times, pts)],
+                                axis=axis, avg=False, x_dates=times, ref_series=refs, ranks=ranks, legend=legend,
+                                headline=f"{pts[-1]['elo']:,.2f}", tips=tips,
+                                gaps=hourly_gaps(times), gap_tip=HOURLY_GAP_TIP)
+        self.elo_chart.setToolTip("")
 
     def _draw_elo_compare(self) -> None:
         """지난 시즌과 견주기 — 경과 일수 축 두 줄(시즌 돌아보기 승률 그래프와 같은 꼴). 컷·순위·띠는 그리지 않는다(날짜가 다른 두 시즌)."""
@@ -17610,15 +17818,18 @@ class MainWindow(QMainWindow):
         note = ("넥슨 데이터센터의 구단가치입니다. 검색하거나 따라가기로 수집할 때 점수와 함께 적은 값이라, "
                 "실제로 뛴 11명의 시세 합과 다를 수 있습니다.")
         if n < 2:
-            note = ("아직 점이 모자랍니다. 검색할 때마다 한 점씩 쌓입니다(따라가기는 하루 한 점). " if config.WEB_DATA
+            note = ("아직 점이 모자랍니다. 검색할 때마다 한 점씩 쌓입니다(따라가기는 하루 한 점, 1시간 기록은 [시간별]에). "
+                    if config.WEB_DATA
                     else "홈페이지 데이터가 꺼져 있어 구단가치를 받지 않습니다. [정보·설정]에서 켤 수 있습니다. ") + note
         self.lb_team_value_note.setText(note)
         self.gb_team_value.setVisible(bool(self._ouid))
-        self.zoom_team_value.set_labels([f"{t[0]:%m/%d}" for t in self._tv_points], self._ouid)
-        self.zoom_team_value.setVisible(n >= 3)
+        self._set_team_value_zoom_labels()
         self._draw_team_value_chart()
 
     def _draw_team_value_chart(self) -> None:
+        if self.seg_team_value.current() == 1:
+            self._draw_team_value_hourly()
+            return
         lo, hi = self.zoom_team_value.span()
         pts = self._tv_points[lo:hi + 1]
         self.team_value_chart.setVisible(len(pts) >= 2)
@@ -17645,6 +17856,24 @@ class MainWindow(QMainWindow):
                                        axis=axis, avg=False, x_dates=[t[0] for t in pts], band=band,
                                        color=T.CHART_VALUE, headline=won_text(self._tv_points[-1][1]), tips=tips)
         self.lb_team_value_band.setVisible(any(band))
+
+    def _draw_team_value_hourly(self) -> None:
+        """구단가치 [시간별](137) — 1시간 기록의 값 그대로(튀는 값 거르기·띠 없음 · 한 시간 한 점이라 그날 범위가 없다)."""
+        lo, hi = self.zoom_team_value.span()
+        pts = self._tv_hourly()[lo:hi + 1]
+        self.lb_team_value_band.setVisible(False)
+        self.team_value_chart.setVisible(len(pts) >= 2)
+        if len(pts) < 2:
+            self.team_value_chart.set_data([])
+            return
+        vals = [p["team_value"] / 1e8 for p in pts]
+        axis = charts.Axis.fit_grid(vals, steps=config.TEAM_VALUE_GRID_STEPS, max_cells=config.TEAM_VALUE_GRID_MAX_CELLS,
+                                    fmt="{:,.0f}억", name="구단가치", floor=0)
+        axis = replace(axis, fmt=f"{{:,.{_step_decimals(axis.ticks[1] - axis.ticks[0])}f}}억")
+        times = [p["at"] for p in pts]
+        self.team_value_chart.set_data([(hourly_label(t), x, None) for t, x in zip(times, vals)], axis=axis, avg=False,
+                                       x_dates=times, color=T.CHART_VALUE, headline=won_text(pts[-1]["team_value"]),
+                                       gaps=hourly_gaps(times), gap_tip=HOURLY_GAP_TIP)
 
     @staticmethod
     def _elo_cut_tip(data) -> str:
@@ -17673,6 +17902,8 @@ class MainWindow(QMainWindow):
                 out.append("다음 수집(하루 한 번) 뒤부터 그려집니다")
         else:
             out.append("검색할 때마다 한 점씩 쌓입니다. [따라가기]를 누르면 하루 한 점")
+        if tracked and config.TRACK_HOURLY_ON and len(self._hourly_points()) < 2:
+            out.append("1시간 기록은 다음 랭킹 갱신 뒤부터 [시간별]에 그려집니다")   # 137 M8 — 켜 두었는데 아직 점이 없을 때
         return " · ".join(out)
 
     def _render_elo_track_button(self, data) -> None:
@@ -18433,7 +18664,7 @@ class MainWindow(QMainWindow):
             # 축구장 칩 카드 정보 — 카드 사이에서 멈춘다(한 장 = 한 트랜잭션 · 요청 하나 타임아웃 10초)
             *[(ld, cancel(ld), 12000, False) for ld in self._pitch_card_loaders],
             # 로컬 DB 읽기 둘 — 금방 끝난다. 끝나면 신호를 안 낸다(cancel)
-            *[(ld, cancel(ld), 1000, False) for ld in self._elo_workers],
+            *[(ld, cancel(ld), 1000, False) for ld in self._elo_workers + self._hourly_workers],
             *[(ld, cancel(ld), 1000, False) for ld in self._pred_workers],
             # 연승·연패 섞기 — 섞기 한 번(수 ms)마다 취소를 본다
             *[(ld, cancel(ld), 1000, False) for ld in self._habits_workers],
@@ -18722,6 +18953,7 @@ class MainWindow(QMainWindow):
         core.set_excluded(())
         core.bump_filter_version()
         self._elo.clear()
+        self._hourly.clear()
         self._pred.clear()
         self._max_division.clear()
         self._team_colors, self._team_values, self._teamcolor_raw = {}, {}, {}

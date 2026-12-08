@@ -1157,6 +1157,24 @@ def elo_history(conn: sqlite3.Connection, ouid: str) -> list[dict]:
         " WHERE ouid = ? ORDER BY taken_at", (ouid,))]
 
 
+def elo_hourly_rows(conn: sqlite3.Connection, ouid: str, season_from: str) -> list[dict]:
+    """1시간 기록(137 [시간별]) — 한 계정의 한 시즌(`season_from`) 줄, 오래된 것부터. 시각은 넥슨 기준 시각."""
+    return [dict(r) for r in conn.execute(
+        "SELECT taken_at, elo, rank, team_value, win, draw, lose FROM elo_hourly"
+        " WHERE ouid = ? AND season_from = ? ORDER BY taken_at", (ouid, season_from))]
+
+
+def elo_cut_hourly_rows(conn: sqlite3.Connection, season_from: str, ranks) -> dict[int, list[tuple[str, float]]]:
+    """1시간 순위 컷(137) — {순위: [(기준 시각, 점수)]} 한 시즌 · 고른 순위만. 그 시간에 그 순위가 쪽에 없었으면 줄이 없다(R11)."""
+    want = {int(r) for r in ranks}
+    out: dict[int, list[tuple[str, float]]] = {}
+    for t, rank, elo in conn.execute("SELECT taken_at, rank, elo FROM elo_cut_hourly WHERE season_from = ?"
+                                     " ORDER BY taken_at, rank", (season_from,)):
+        if rank in want and elo is not None:
+            out.setdefault(rank, []).append((t, elo))
+    return out
+
+
 PREDICT_FINAL_PREFIX = "predict_final:"      # trade_state 키 predict_final:<ouid>:<season_start> = JSON {rank, state, first, last}
 
 

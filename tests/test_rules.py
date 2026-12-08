@@ -765,6 +765,8 @@ def _drive_uncovered() -> None:
             trackseason.judge(conn, "2026-10-28T07:00:00", 1.0, None)
             conn.execute("INSERT INTO elo_hourly (ouid, taken_at, season_from) VALUES ('a', '2026-10-30T09:00:00', '2026-10-01T00:00:00')")
             trackseason.backfill(conn, ["2026-10-29"])
+            store.elo_hourly_rows(conn, "a", "2026-10-30T09:00:00")   # 137 ③ [시간별] 읽기 — HourlyLoader(화면 스모크)
+            store.elo_cut_hourly_rows(conn, "2026-10-30T09:00:00", (200, 1000))
             trackseason.clear(conn)
             import ranker
             from datetime import datetime

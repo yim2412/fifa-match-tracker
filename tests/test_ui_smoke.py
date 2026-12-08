@@ -10218,6 +10218,164 @@ def test_elo_stale_request_and_other_account_ignored():
         _win._elo = keep
 
 
+def _hourly_data(points, cuts=None, req=None, ouid=None):
+    ouid = ouid or _OUID
+    if req is None:
+        req = _win._hourly_req.get(ouid, 0) + 1
+    _win._hourly_req[ouid] = req
+    pts = app_main.hourly_points([{"taken_at": t, "elo": e, "rank": r, "team_value": tv, "win": 10, "draw": 2, "lose": 3}
+                                  for t, e, r, tv in points])
+    return app_main.HourlySeries(req, pts, cuts or {}, "2026-12-01T09:00:00")
+
+
+def test_hourly_gaps_cut_only_past_config_hours_137():
+    keep = config.TRACK_GAP_H
+    try:
+        config.TRACK_GAP_H = 2                     # 기본값(4)이 아닌 값 — 배선이 끊기면 FAIL
+        t0 = datetime(2026, 12, 9, 1)
+        times = [t0, t0 + timedelta(hours=2), t0 + timedelta(hours=5), t0 + timedelta(hours=6)]
+        assert app_main.hourly_gaps(times) == [2], app_main.hourly_gaps(times)   # 딱 2시간은 잇고 3시간은 끊는다
+        config.TRACK_GAP_H = 3
+        assert app_main.hourly_gaps(times) == [], "문턱을 설정에서 읽지 않는다"
+    finally:
+        config.TRACK_GAP_H = keep
+
+
+def test_area_chart_time_axis_and_gaps_137():
+    ch = app_main.charts.AreaTrendChart()
+    ch.resize(600, 260)
+    t0 = datetime(2026, 12, 9, 1)
+    times = [t0, t0 + timedelta(hours=1), t0 + timedelta(hours=2), t0 + timedelta(hours=10)]
+    ch.set_data([(f"{t:%H}", 3000.0 + i, None) for i, t in enumerate(times)], axis=app_main.charts.Axis.fit_grid([3000, 3003]),
+                avg=False, x_dates=times, ranks=[100, 101, 102, 103], gaps=[3], gap_tip="빈칸")
+    ch.grab()
+    xs = ch._hover_xs
+    assert abs((xs[1] - xs[0]) - (xs[2] - xs[1])) < 0.5 and xs[3] - xs[2] > 7 * (xs[1] - xs[0]), "가로축이 시각 간격이 아니다"
+    assert ch.marks["segments"] == 2 and ch.marks["rank_segments"] == 2, ch.marks
+    mid = QPointF((xs[2] + xs[3]) / 2, 100)
+    assert next(t for a, t in ch._hits if a.contains(mid)) == "빈칸", "끊긴 자리 말풍선이 없다"
+    ch.set_data([(f"{t:%H}", 3000.0 + i, None) for i, t in enumerate(times)], axis=app_main.charts.Axis.fit_grid([3000, 3003]),
+                avg=False, x_dates=times, ref_series=[("컷", [(times[0], 3001.0), (times[2], 3002.0)], "#888888")])
+    ch.grab()
+    rx = ch.marks["ref_x"]["컷"]                    # 같은 날 안의 계단도 시각 자리에(날짜로 재면 전부 첫 점에 붙는다)
+    assert abs(rx[1] - ch._hover_xs[2]) < 0.5 and rx[1] - rx[0] > 10, rx
+    ch.set_data([(f"{t:%H}", 3000.0 + i, None) for i, t in enumerate(times)], axis=app_main.charts.Axis.fit_grid([3000, 3003]),
+                avg=False, x_dates=times)
+    ch.grab()
+    assert "segments" not in ch.marks and "gap_hits" not in ch.marks, "끊김을 안 줬는데 끊었다"
+
+
+def test_elo_hourly_switch_draws_hourly_points_137():
+    keep = (dict(_win._elo), dict(_win._hourly), config.WEB_DATA, config.RANK_COLLECT, config.TRACK_HOURLY_ON)
+    try:
+        config.WEB_DATA, config.RANK_COLLECT, config.TRACK_HOURLY_ON = True, True, "1"
+        now = datetime.now().replace(minute=0, second=0, microsecond=0)
+        _win._on_elo_ready(_OUID, _elo_data(_elo_rows([((now - timedelta(days=1)).isoformat(), 3000.0, 900, "snapshot"),
+                                                       (now.isoformat(), 3100.0, 800, "snapshot")]), tracked=True))
+        _win._go_page("승률 그래프", "점수·예측")
+        _win.seg_elo_cmp.set_current(0, emit=True)
+        assert not _win.seg_elo.buttons[1].isEnabled(), "1시간 기록이 없는데 [시간별] 이 켜졌다"
+        assert "1시간 기록은 다음 랭킹 갱신 뒤부터" in _win.lb_elo_note.text(), _win.lb_elo_note.text()
+        hrs = [now - timedelta(hours=k) for k in (8, 7, 6, 1, 0)]       # 6시 → 1시: 5시간 빈칸(TRACK_GAP_H 4 초과)
+        pts = [(t.isoformat(timespec="seconds"), 3000.0 + i * 10, 900 - i, 1_000_000_000 + i * 10_000_000)
+               for i, t in enumerate(hrs)]
+        cuts = {200: [(hrs[0], 4300.0), (hrs[3], 4310.0)], 1000: [(hrs[0], 3500.0)]}
+        _win._on_hourly_ready(_OUID, _hourly_data(pts, cuts))
+        stale = app_main.HourlySeries(_win._hourly_req[_OUID] - 1, [], {}, None)
+        _win._on_hourly_ready(_OUID, stale)                            # 먼저 띄운 읽기가 늦게 끝났다
+        assert _win._hourly[_OUID].points, "늦게 끝난 옛 읽기가 새 값을 덮었다"
+        assert _win.seg_elo.buttons[1].isEnabled() and _win.seg_team_value.buttons[1].isEnabled()
+        assert "1시간 기록은" not in _win.lb_elo_note.text()
+        _win.seg_elo.set_current(1, emit=True)
+        _app.processEvents()
+        ch = _win.elo_chart
+        assert ch.isVisibleTo(_win) and ch._x_dates == hrs, ch._x_dates
+        assert ch._gaps == {3} and ch._gap_tip == app_main.HOURLY_GAP_TIP
+        assert [r[0] for r in ch._refs] == ["200위", "1,000위"] and ch._refs[0][1][1][0] == hrs[3]
+        assert "시즌 10승 2무 3패" in ch._tips[-1] and ch._headline == "3,040.00"
+        assert _win.zoom_elo._labels[0] == app_main.hourly_label(hrs[0])
+        _win.seg_elo_cmp.set_current(1, emit=True)                    # 견주기는 늘 일별(N2)
+        _app.processEvents()
+        assert not ch._gaps and not isinstance((ch._x_dates or [None])[0], datetime)
+        assert not _win.zoom_elo.isVisibleTo(_win)
+        _win.seg_elo_cmp.set_current(0, emit=True)
+        assert ch._x_dates == hrs, "견주기에서 돌아왔는데 [시간별] 이 아니다"
+        assert _win.zoom_elo.isVisibleTo(_win), "견주기에서 돌아왔는데 확대 막대가 숨은 채다"
+        _win.seg_team_value.set_current(1, emit=True)                 # 구단가치도 따로
+        tv = _win.team_value_chart
+        assert tv._x_dates == hrs and tv._gaps == {3} and tv._headline == app_main.won_text(1_040_000_000)
+        assert _win.zoom_team_value._labels[-1] == app_main.hourly_label(hrs[-1]), "구단가치 확대 막대가 일별 글자다"
+        no_tv = [(t, e, r, None if i == 1 else v) for i, (t, e, r, v) in enumerate(pts)]
+        _win._on_hourly_ready(_OUID, _hourly_data(no_tv, cuts))     # 값 없는 시간은 구단가치에서만 뺀다
+        assert len(tv._points) == 4 and len(ch._points) == 5, (len(tv._points), len(ch._points))
+        _win.seg_elo.set_current(0, emit=True)
+        assert not isinstance((ch._x_dates or [None])[0], datetime), "[일별] 로 돌아가지 않았다"
+        _win._on_hourly_ready(_OUID, _hourly_data(pts[:1]))           # 지우기 뒤 등 — 점 하나면 [시간별] 을 끄고 일별로
+        assert not _win.seg_team_value.buttons[1].isEnabled() and _win.seg_team_value.current() == 0
+        assert not isinstance((tv._x_dates or [None])[0], datetime), "꺼진 [시간별] 을 계속 그린다"
+    finally:
+        _win._elo, _win._hourly, config.WEB_DATA, config.RANK_COLLECT, config.TRACK_HOURLY_ON = keep
+        _win.seg_elo.set_current(0)
+        _win.seg_team_value.set_current(0)
+        _win._render_elo()
+
+
+def test_track_round_reloads_hourly_only_137():
+    seen = []
+    keep = (_win._load_hourly, _win._load_elo)
+    _win._load_hourly = lambda ouid=None: seen.append(("h", ouid))
+    _win._load_elo = lambda ouid=None: seen.append(("e", ouid))
+    sched = app_main.TrackHourlyScheduler()
+    keep_sched = _win._track_sched
+    try:
+        _win.attach_track_sched(sched)
+        sched.finished.emit(app_main.trackhourly.RunResult(state="same"))     # 적은 것이 없다
+        assert seen == [], seen
+        sched.finished.emit(app_main.trackhourly.RunResult(state="ok", wrote=True))
+        sched.cleared.emit(False)
+        sched.cleared.emit(True)
+        assert seen == [("h", _OUID), ("h", _OUID)], "1시간 바퀴 뒤 무거운 EloLoader 를 띄웠거나 안 읽었다(N1)"
+        _win._load_elo = keep[1]
+        _win._load_elo(_OUID)                                         # 계정을 열 때(EloLoader)도 [시간별] 재료를 같이
+        assert seen == [("h", _OUID)] * 3, seen
+    finally:
+        _win._load_hourly, _win._load_elo = keep
+        _win._track_sched = keep_sched
+
+
+def test_hourly_loader_reads_latest_season_only_137():
+    tmp, saved = _loader_db(0)
+    try:
+        c = store.open_db(config.DB_PATH)
+        for ouid, t, sf, elo in ((_OUID, "2026-10-28T05:00:00", "2026-09-10T11:00:00", 4500.0),
+                                 (_OUID, "2026-10-29T12:00:00", "2026-10-29T12:00:00", 2600.0),
+                                 (_OUID, "2026-10-29T13:00:00", "2026-10-29T12:00:00", 2610.0),
+                                 ("남", "2026-10-29T13:00:00", "2026-10-29T12:00:00", 1.0)):
+            c.execute("INSERT INTO elo_hourly (ouid, taken_at, season_from, elo, rank) VALUES (?, ?, ?, ?, 5)", (ouid, t, sf, elo))
+        for t, rank, sf, elo in (("2026-10-28T05:00:00", 200, "2026-09-10T11:00:00", 4400.0),
+                                 ("2026-10-29T12:00:00", 200, "2026-10-29T12:00:00", 3000.0),
+                                 ("2026-10-29T12:00:00", 500, "2026-10-29T12:00:00", 2800.0)):
+            c.execute("INSERT INTO elo_cut_hourly (taken_at, rank, season_from, elo) VALUES (?, ?, ?, ?)", (t, rank, sf, elo))
+        c.commit()
+        c.close()
+        got = []
+        ld = app_main.HourlyLoader(_OUID, 7)
+        ld.hourly_ready.connect(lambda o, d: got.append((o, d)))
+        ld.run()
+        (o, d), = got
+        assert o == _OUID and d.req == 7 and d.season_from == "2026-10-29T12:00:00"
+        assert [p["elo"] for p in d.points] == [2600.0, 2610.0], "지난 시즌·남의 줄이 섞였다"
+        assert d.cuts == {200: [(datetime(2026, 10, 29, 12), 3000.0)]}, d.cuts
+        ld = app_main.HourlyLoader(_OUID, 8)
+        ld.hourly_ready.connect(lambda o, d: got.append(d))
+        ld.cancel()
+        ld.run()
+        assert len(got) == 1, "취소했는데 신호를 냈다"
+    finally:
+        config.DB_PATH, config.WEB_DATA = saved
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def test_elo_loads_on_every_open_path():
     seen = []
     keep = _win._load_elo
@@ -15621,7 +15779,8 @@ def test_elo_and_team_value_charts_66():
         assert _win.lb_elo_band.isVisibleTo(_win) and "좁을 수" in _win.lb_elo_band.text()
         seg = _win.seg_elo
         assert seg.isVisibleTo(_win) and seg.current() == 0
-        assert not seg.buttons[1].isEnabled() and "모으지 않습니다" in seg.buttons[1].toolTip(), "시간별을 켤 수 있다(E6)"
+        # 137 — 1시간 기록이 없는 계정은 [시간별] 이 꺼져 있고 까닭은 켜는 길(그 전 E6 은 "아직 모으지 않습니다")
+        assert not seg.buttons[1].isEnabled() and seg.buttons[1].toolTip() == app_main.HOURLY_OFF_TIP, "시간별을 켤 수 있다"
         tv = _win.team_value_chart
         assert tv._color == T.CHART_VALUE and tv._band == [None, (120.0, 132.0), None], (tv._color, tv._band)
         assert tv._headline == "133억", tv._headline
