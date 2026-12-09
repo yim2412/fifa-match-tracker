@@ -243,6 +243,39 @@ def test_match_shots_88():
     assert st.match_shots(_detail_game("z"), "없음") == []
 
 
+def test_form_bars_143():
+    """143 4 — 최근 경기 득실 막대 재료: 빈 판을 뺀 최근 n 판(오래된 것부터) · xG 는 shot_map 과 같은 합 · 표시한 판은 F 로 빠진다."""
+    import core_api as core
+    ouid, _, details = _load()
+    ms = sorted((parse_match(d, ouid) for d in details), key=lambda m: m.match_date, reverse=True)
+    # 실픽스처의 가장 최근 판(몰수)은 빈 판이다 — 그대로 넣으면 건너뛴다
+    assert [m.blank for m in ms] == [True, False, False, False], [m.blank for m in ms]
+    assert [b.match.match_id for b in st.form_bars(ms, details, ouid, 3)] == [m.match_id for m in ms[1:]][::-1]
+    for m in ms:   # 아래는 네 판 모두 빈 판이 아니라고 두고 손으로 하나씩 바꾼다
+        m.blank = False
+    got = st.form_bars(ms, details, ouid, 3)
+    assert [b.match.match_id for b in got] == [m.match_id for m in ms[:3]][::-1], "최근 3판을 오래된 것부터가 아니다"
+    by_id = {d["matchId"]: d for d in details}
+    for b in got:
+        d = by_id[b.match.match_id]
+        assert abs(b.xg_for - st.shot_map([d], ouid, mine=True).xg) < 1e-9
+        assert abs(b.xg_against - st.shot_map([d], ouid, mine=False).xg) < 1e-9
+    assert any(b.xg_for > 0 for b in got) and any(b.xg_against > 0 for b in got), "xG 가 전부 0 — 다른 무엇을 재고 있다"
+    # 빈 판은 건너뛰고 그 뒤 판으로 n 을 채운다 · 상세가 없는 판은 xG 없이 막대만
+    ms[0].blank = True
+    got = st.form_bars(ms, [d for d in details if d["matchId"] != ms[1].match_id], ouid, 3)
+    assert [b.match.match_id for b in got] == [m.match_id for m in ms[1:4]][::-1]
+    assert got[-1].xg_for is None and got[-1].xg_against is None and got[0].xg_for is not None
+    ms[0].blank = False
+    # F 감싸개 — 표시한 판은 막대에서도 빠진다(옆 결과 점 recent_games 와 같은 판 · 1회차 [상] 3)
+    core.set_excluded([ms[0].match_id])
+    try:
+        assert [b.match.match_id for b in core.form_bars(ms, details, ouid, 2)] == [ms[2].match_id, ms[1].match_id]
+        assert [m.match_id for m in core.recent_games(ms, 2)] == [ms[2].match_id, ms[1].match_id]
+    finally:
+        core.set_excluded(())
+
+
 def test_result_breakdown():
     ouid, _, details = _load()
     rb = st.result_breakdown(details, ouid)

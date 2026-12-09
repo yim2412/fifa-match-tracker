@@ -310,6 +310,10 @@ def blend(base_hex: str, target_hex: str, mix: float) -> str:
 
 ROW_FILL_MIX = 0.12                 # 지표 줄 바탕 채움(67 R0 — 점유율만큼) · 0.22 이면 밝은 쪽 흐린 글자 4.34(미달 — test_palette_text_contrast · 초록 채움 3.2.2)
 ROW_FILL = blend(PANEL, ACCENT_FILL, ROW_FILL_MIX)
+# 143 주별 카드 바탕 — 승률 5단계(config.WEEK_BAND_EDGES). 양 끝이 진하고 가운데는 한 단계 바탕(불투명 섞기 · PyQt 2)
+WEEK_BAND_MIX = (0.42, 0.20)
+WEEK_BANDS = (blend(PANEL, BAD_FILL, WEEK_BAND_MIX[0]), blend(PANEL, BAD_FILL, WEEK_BAND_MIX[1]), PANEL_2,
+              blend(PANEL, GOOD_FILL, WEEK_BAND_MIX[1]), blend(PANEL, GOOD_FILL, WEEK_BAND_MIX[0]))
 # 빈 화면 아이콘 선(86 C4) — 글자보다 한참 흐리게(아이콘은 장식이고 읽을 것은 문구다)
 EMPTY_ICON = blend(PANEL, TEXT_DIM, 0.45)
 # 눌러서 들어가는 카드에 마우스를 올렸을 때 테두리(86 C2) — 강조색 그대로면 버튼과 구분이 안 돼 반쯤만

@@ -768,6 +768,73 @@ def test_elo_pace_states_none_and_empty():
     assert empty.state == "empty" and empty.prev_final is None and empty.curve[1] == (2, 900.0, None)
 
 
+# ── 143 주별 카드 ─────────────────────────────────────────────────────────────
+W0 = datetime(2026, 9, 7, 8, 0)   # 시즌 시작(8시 경계)
+
+
+def _wg(i, result, when, gf=0, ga=0):
+    m = _m(i, result, when)
+    m.my_goals, m.opp_goals = gf, ga
+    return m
+
+
+def test_week_band_edges_143():
+    # 경계값은 위 단계(60 → 4 · 55 → 3 · 45 → 2 · 40 → 1) · 가운데 단계가 50% 를 품는다
+    got = [ss.week_band(x) for x in (0.0, 39.9, 40.0, 44.9, 45.0, 50.0, 54.9, 55.0, 59.9, 60.0, 100.0)]
+    assert got == [0, 0, 1, 1, 2, 2, 2, 3, 3, 4, 4], got
+
+
+def test_week_cards_by_hand_143():
+    day = timedelta(days=1)
+    ms = ([_wg(i, "승", W0 + timedelta(hours=1 + i), 2, 1) for i in range(6)]
+          + [_wg(10 + i, "패", W0 + 2 * day + timedelta(hours=i), 0, 3) for i in range(2)]   # 첫 주 6승 2패
+          + [_wg(20, "승", W0 + 7 * day)]                                                     # 경계 정각 = 둘째 주
+          + [_wg(21 + i, "승", W0 + 8 * day + timedelta(hours=i)) for i in range(2)]
+          + [_wg(30 + i, "패", W0 + 9 * day + timedelta(hours=i), 1, 2) for i in range(5)]
+          + [_wg(40, "무", W0 + 10 * day, 1, 1)]                                              # 둘째 주 3승 1무 5패
+          + [_wg(50 + i, "승", W0 + 15 * day + timedelta(hours=i)) for i in range(2)]         # 셋째 주 2승(표본 모자람)
+          + [_wg(60, "승", W0 - timedelta(minutes=1)), _wg(61, "승", W0 + 18 * day)])         # 시즌 밖 둘
+    span = ss.SeasonSpan("s", W0, W0 + 18 * day)
+    rv = ss.week_cards(ms, span, W0 + 99 * day)
+    assert [c.games for c in rv.weeks] == [8, 9, 2], [c.games for c in rv.weeks]
+    a, b, c = rv.weeks
+    assert (a.win, a.draw, a.lose, a.gf, a.ga) == (6, 0, 2, 12, 12), a
+    assert (b.win, b.draw, b.lose, b.gf, b.ga) == (3, 1, 5, 6, 11), b
+    assert round(a.rate, 2) == 75.0 and a.band == 4 and not a.weak
+    # 무승부는 승률 분모에 든다(WIN_RATE_DRAWS_IN) — 3 / 9
+    assert round(b.rate, 2) == 33.33 and b.band == 0 and not b.weak
+    assert c.weak and c.band == 4, "표본이 모자란 주도 색 단계는 낸다(흐리게 그린다)"
+    assert (a.full, b.full, c.full) == (True, True, False) and c.end == W0 + 18 * day
+    assert (rv.best, rv.worst) == (0, 1), (rv.best, rv.worst)
+    # 경계 정각 판은 다음 칸 하나에만
+    assert sum(c.games for c in rv.weeks) == 19
+
+
+def test_week_cards_ongoing_and_single_judged_week_143():
+    day = timedelta(days=1)
+    ms = [_wg(i, "승" if i % 2 else "패", W0 + timedelta(hours=i)) for i in range(10)]
+    rv = ss.week_cards(ms, ss.SeasonSpan("지금 시즌", W0, None), W0 + 10 * day)
+    assert len(rv.weeks) == 2 and rv.weeks[1].games == 0 and not rv.weeks[1].full
+    assert rv.weeks[1].band is None and rv.weeks[1].weak, "판이 없는 주에 단계를 매겼다"
+    assert rv.weeks[1].end == W0 + 10 * day, "진행 중 시즌의 끝이 지금이 아니다"
+    # 판정할 주가 하나뿐이면 가장 힘들었던 주를 따로 안 낸다(같은 칸이 둘 다 되지 않게)
+    assert (rv.best, rv.worst) == (0, None), (rv.best, rv.worst)
+    # 같은 승률이면 앞 주가 가장 좋았던 주 · 가장 힘들었던 주도 앞 주
+    two = ms + [_wg(100 + i, "승" if i % 2 else "패", W0 + 7 * day + timedelta(hours=i)) for i in range(10)]
+    rv = ss.week_cards(two, ss.SeasonSpan("s", W0, W0 + 14 * day), W0 + 99 * day)
+    assert (rv.best, rv.worst) == (0, None) and [c.rate for c in rv.weeks] == [50.0, 50.0]
+    # 표시한 판은 주별 카드에서도 빠진다(core_api F)
+    import core_api as core
+    core.set_excluded([ms[1].match_id, ms[3].match_id])
+    try:
+        assert core.week_cards(ms, ss.SeasonSpan("s", W0, None), W0 + 10 * day).weeks[0].games == 8
+    finally:
+        core.set_excluded(())
+    # 시작 전·빈 목록
+    assert ss.week_cards([], ss.SeasonSpan("s", W0, None), W0).weeks == []
+    assert [c.games for c in ss.week_cards([], ss.SeasonSpan("s", W0, None), W0 + day).weeks] == [0]
+
+
 import watchdog  # noqa: E402 — 테스트 하나마다 시간 한도(멈추면 실패 + 호출 스택)
 
 

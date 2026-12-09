@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import math
 import statistics
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
@@ -797,6 +797,75 @@ def season_review(matches: list[MatchSummary], details: list[dict], ouid: str, c
     out.rival = records.rival(list(reversed(sorted(shown, key=lambda m: m.match_date))))
     if order[0].match_date > span.start + timedelta(days=config.N12_START_DAYS):
         out.from_day = order[0].match_date.date()
+    return out
+
+
+# ── 143 주별 카드 ─────────────────────────────────────────────────────────────
+# 근거: ROADMAP "## 143·144단계" 1 · [중] 1. 시즌 시작(8시 경계)부터 WEEK_DAYS 씩 자른다 — 달로는 칸이 두세 개뿐이다.
+# 승률은 시즌 묶음에서 mixed 를 한 번 정해 주마다 win_pct 로 낸 값(SessionRow 꼴 — RATE_CLASSES 밖).
+def week_band(rate: float) -> int:
+    """승률 → 5단계(0 = 가장 낮음 … 4 = 가장 높음). 경계값은 위 단계로(60% 는 4)."""
+    return bisect_right(config.WEEK_BAND_EDGES, rate)
+
+
+@dataclass
+class WeekCard:
+    index: int                 # 0 = 시즌 첫 주
+    start: datetime
+    end: datetime              # 이 칸의 끝(다음 주 시작 · 시즌 끝 · 지금 중 이른 것)
+    win: int = 0
+    draw: int = 0
+    lose: int = 0
+    gf: int = 0
+    ga: int = 0
+    rate: float = 0.0
+    weak: bool = True          # 승률 표본(rated)이 WEEK_MIN_GAMES 밑 — 흐리고 가장 좋았던·힘들었던 주에서 뺀다
+    band: int | None = None    # 승률 5단계 · 판정할 판이 없으면 None
+    full: bool = True          # 7일을 다 채운 칸인가(마지막 · 진행 중인 주는 짧다)
+
+    @property
+    def games(self) -> int:
+        return self.win + self.draw + self.lose
+
+
+@dataclass
+class WeekReview:
+    weeks: list[WeekCard] = field(default_factory=list)
+    mixed: bool = False
+    best: int | None = None    # 승률이 가장 높은 주 번호(표본 모자란 주는 뺀다 · 같으면 앞 주)
+    worst: int | None = None   # 가장 낮은 주 — 판정할 주가 하나뿐이면 None(best 와 같은 칸이라)
+
+
+def week_cards(matches: list[MatchSummary], span: SeasonSpan, now: datetime) -> WeekReview:
+    """고른 시즌을 주로 나눈 칸들. matches 는 저장 전체(시즌 필터와 무관) · 진행 중 시즌의 끝은 now.
+    저장이 늦게 시작한 시즌은 앞 주가 빈 칸으로 남는다(지우지 않는다 — 시즌 속 몇째 주인지가 칸 번호라서)."""
+    end = span.end if span.end is not None else now
+    out = WeekReview()
+    if end <= span.start:
+        return out
+    ms = _in(matches, span.start, end)
+    out.mixed = is_mixed(m.draw_possible for m in ms)
+    step = timedelta(days=config.WEEK_DAYS)
+    n = math.ceil((end - span.start) / step)
+    for k in range(n):
+        lo = span.start + k * step
+        hi = min(lo + step, end)
+        week = [m for m in ms if lo <= m.match_date < hi]
+        c = WeekCard(k, lo, hi, full=hi - lo == step)
+        c.win, c.draw, c.lose = _wdl(week)
+        c.gf = sum(m.my_goals for m in week)
+        c.ga = sum(m.opp_goals for m in week)
+        n_rated = rated(c.win, c.draw, c.lose, out.mixed)
+        if n_rated:
+            c.rate = win_pct(c.win, c.draw, c.lose, out.mixed)
+            c.band = week_band(c.rate)
+        c.weak = is_weak(n_rated, config.WEEK_MIN_GAMES)
+        out.weeks.append(c)
+    judged = [c for c in out.weeks if not c.weak]
+    if judged:
+        out.best = max(judged, key=lambda c: (c.rate, -c.index)).index
+        worst = min(judged, key=lambda c: (c.rate, c.index)).index
+        out.worst = worst if worst != out.best else None
     return out
 
 

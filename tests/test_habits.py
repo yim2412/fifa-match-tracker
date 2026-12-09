@@ -1185,6 +1185,23 @@ def test_dist_table_side_uses_the_chip_thresholds():
     assert row(chip + 5.0).pct == chip + 5.0, "끝이 아니어도 백분위는 보여 준다"
 
 
+def test_dist_tone_only_judged_metrics_143():
+    # 143 2 — 칸 막대 색은 분포로 좋고 나쁨을 판정하는 지표 셋만(칩 둘 + 문장의 유효슛당 골) · 스타일 지표는 끝이어도 중립
+    import store
+    assert set(habits.DIST_COLOR_KEYS) == {"finish", "tackle_rate", "goals_per_on_target"}, habits.DIST_COLOR_KEYS
+    assert set(habits.DIST_CHIP_KEYS) <= set(habits.DIST_COLOR_KEYS), "칩이 판정하는 지표가 색에서 빠졌다"
+    assert set(habits.DIST_COLOR_KEYS) <= set(store.OWNER_METRICS), "분포 표에 없는 키를 색 지표로 적었다"
+    for key in store.OWNER_METRICS:
+        judged = key in habits.DIST_COLOR_KEYS
+        assert habits.dist_tone(key, 1) == (1 if judged else 0), key
+        assert habits.dist_tone(key, -1) == (-1 if judged else 0), key
+        assert habits.dist_tone(key, 0) == 0, key
+    # 문장 쪽 판정이 실제로 유효슛당 골을 분포로 본다 — 이 근거가 사라지면 색 지표에서도 빼야 한다
+    import inspect
+    import analysis
+    assert 'dist_side(basis.dist, "goals_per_on_target"' in inspect.getsource(analysis._creation_rules)
+
+
 def main() -> int:
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0

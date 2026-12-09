@@ -946,7 +946,7 @@ def test_player_rating_spark_q1():
     row = next(r for r in range(tb.rowCount()) if len(tb.item(r, rc).data(app_main.SPARK_ROLE) or []) >= 2)
     tb.scrollToItem(tb.item(row, rc))
     _app.processEvents()
-    line = QColor(T.CHART_LINE)
+    line = QColor(dg.line_color(list(tb.item(row, rc).data(app_main.SPARK_ROLE))))   # 143 6 — 오름·내림이면 그 색
 
     def line_px() -> int:
         # 칸 왼쪽 절반만 — 오른쪽 끝 점(가장 최근 판 동그라미)만으로도 10px 를 넘어 선을 빼도 초록이었다(손 변이)
@@ -16973,6 +16973,159 @@ def test_79_avg_bar_colors_mean_good_and_bad():
     # 색 뜻은 제목 말풍선에(화면 글로 안 늘린다 — 78)
     assert _win.lb_rboard_tc_title.toolTip() == app_main.MainWindow.RBOARD_COLOR_TIP
     assert "초록" in app_main.MainWindow.RBOARD_COLOR_TIP and "빨강" in app_main.MainWindow.RBOARD_COLOR_TIP
+
+
+def _px_count(img, color: str, tol: int = 40) -> int:
+    c0 = QColor(color)
+    n = 0
+    for x in range(img.width()):
+        for y in range(img.height()):
+            c = img.pixelColor(x, y)
+            if abs(c.red() - c0.red()) + abs(c.green() - c0.green()) + abs(c.blue() - c0.blue()) < tol:
+                n += 1
+    return n
+
+
+def test_143_spark_trend_color():
+    # 뒤 절반 평균 − 앞 절반 평균이 문턱 이상이면 오름 색 · −문턱 이하면 내림 색 · 사이·점이 적으면 원래 선 색
+    tr = app_main.SparkDelegate.trend
+    k = config.SPARK_TREND_GAP
+    assert config.SPARK_TREND_MIN_N == 4
+
+    def four(a, b):   # 앞 절반 평균 a · 뒤 절반 평균 b(한 판씩 출렁여도 평균은 그대로)
+        return [a - 0.4, a + 0.4, b + 0.4, b - 0.4]
+    assert (tr(four(6.0, 6.0 + k)), tr(four(6.0, 6.0 + k - 0.01)), tr(four(7.0, 7.0 - k)),
+            tr(four(7.0, 7.0 - k + 0.01))) == (1, 0, -1, 0)
+    assert tr([6.0, 9.0, 9.0]) == 0, "점이 넷보다 적은데 색을 정했다"
+    assert tr([6.0, 6.0, 9.0, 6.0, 6.0]) == 0, "홀수면 가운데 판은 안 센다"
+    assert tr([6.0, 6.0, 6.0, 7.0, 7.0, 6.0]) == 1, "끝 − 처음이 0 이어도 뒤 절반 평균이 높으면 오름이다"
+    dg = app_main.SparkDelegate()
+    assert (dg.line_color([5.0, 5.0, 9.0, 9.0]), dg.line_color([9.0, 9.0, 5.0, 5.0]), dg.line_color([7.0] * 4)) \
+        == (T.CHART_UP, T.CHART_DOWN, T.CHART_LINE)
+    assert len({T.CHART_UP, T.CHART_DOWN, T.CHART_LINE}) == 3, "색이 같아 갈래를 못 잰다"
+    # 배선 — 실제 표에 그릴 때 이 색을 쓴다(선수 지표 표의 평점 칸)
+    _win._go_page("선수 지표")
+    _win._render_players(_win._slice()[1])
+    tb = _win.tbl_players
+    cols = [tb.horizontalHeaderItem(c).text() for c in range(tb.columnCount())]
+    rc = next(c for c, h in enumerate(cols) if isinstance(tb.itemDelegateForColumn(c), app_main.SparkDelegate))
+    item = tb.item(0, rc)
+    keep = item.data(app_main.SPARK_ROLE)
+    try:
+        for vals, want in (([5.0, 5.0, 9.0, 9.0], T.CHART_UP), ([9.0, 9.0, 5.0, 5.0], T.CHART_DOWN)):
+            item.setData(app_main.SPARK_ROLE, vals)
+            tb.scrollToItem(item)
+            _app.processEvents()
+            img = tb.viewport().grab(tb.visualRect(tb.model().index(0, rc))).toImage()
+            assert tb.itemDelegateForColumn(rc).last_color == want, (vals, tb.itemDelegateForColumn(rc).last_color)
+            assert _px_count(img, want) >= 6, (vals, want, _px_count(img, want))
+    finally:
+        item.setData(app_main.SPARK_ROLE, keep)
+
+
+def test_143_pip_delegate():
+    from PySide6.QtWidgets import QTableWidget, QTableWidgetItem
+    pc = widgets.pip_count
+    assert [pc(None), pc(0.0), pc(19.99), pc(20.0), pc(59.9), pc(79.99), pc(80.0), pc(100.0)] == [0, 1, 1, 2, 3, 4, 5, 5]
+    assert (widgets.PipDelegate.fill_color(1), widgets.PipDelegate.fill_color(-1), widgets.PipDelegate.fill_color(0)) \
+        == (T.GOOD_FILL, T.BAD_FILL, T.CHART_NEUTRAL)
+    tb = QTableWidget(1, 1)
+    dg = widgets.PipDelegate(tb)
+    tb.setItemDelegateForColumn(0, dg)
+    it = QTableWidgetItem("상위 5%")
+    tb.setItem(0, 0, it)
+    tb.resize(300, 80)
+    tb.setColumnWidth(0, 200)
+    tb.show()
+    try:
+        counts = {}
+        for pct, tone, want in ((95.0, 1, T.GOOD_FILL), (5.0, -1, T.BAD_FILL), (95.0, 0, T.CHART_NEUTRAL)):
+            it.setData(widgets.PIP_ROLE, (pct, tone))
+            _app.processEvents()
+            img = tb.viewport().grab(tb.visualRect(tb.model().index(0, 0))).toImage()
+            assert dg.last_fill == want, (pct, tone, dg.last_fill)
+            counts[(pct, tone)] = _px_count(img, want, 20)
+        # 채운 칸 수가 백분위를 따른다 — 5칸이 1칸의 몇 배 넓이
+        assert counts[(95.0, 1)] > 3 * counts[(5.0, -1)] > 0, counts
+        it.setData(widgets.PIP_ROLE, None)
+        dg.last_fill = None
+        _app.processEvents()
+        tb.viewport().grab()
+        assert dg.last_fill is None, "칸 값이 없는데 칸 막대를 그렸다"
+    finally:
+        tb.close()
+        tb.deleteLater()
+
+
+def test_143_form_bars_chart():
+    import charts
+    ch = charts.FormBars()
+    ch.resize(200, charts.FormBars.H)
+    ch.set_data([(2, 1, 1.5, 0.4, "a"), (0, 3, None, None, "b")])
+    img = ch.grab().toImage()
+    assert ch.scale() == 3.0, ch.scale()
+    (up1, dn1, xf1, xa1), (up2, dn2, xf2, xa2) = ch.marks
+    mid = ch.height() / 2
+    half = mid - charts.FormBars.XG_R - 1
+    assert abs(up1.height() - half * 2 / 3) < 1e-6 and abs(dn1.height() - half / 3) < 1e-6, (up1, dn1)
+    assert up2.height() == 0 and abs(dn2.height() - half) < 1e-6, (up2, dn2)
+    assert up1.bottom() == mid and dn1.top() > mid, "득점은 위 · 실점은 아래"
+    assert abs(xf1.y() - (mid - half * 0.5)) < 1e-6 and abs(xa1.y() - (mid + half * 0.4 / 3)) < 1e-6, (xf1, xa1)
+    assert xf2 is None and xa2 is None, "상세 없는 판에 xG 점을 찍었다"
+    assert up1.center().x() < up2.center().x(), "오래된 판이 왼쪽"
+    # 색은 자리별로 — 득점 막대 안은 득점 색, 실점 막대 안은 실점 색(그림 전체로 세면 두 색을 바꿔도 둘 다 있어 통과했다)
+    assert _px_count(img.copy(up1.toRect()), T.CHART_UP) > 20, "득점 막대 자리에 득점 색이 없다"
+    assert _px_count(img.copy(dn2.toRect()), T.CHART_DOWN) > 20, "실점 막대 자리에 실점 색이 없다"
+    # 눈금은 가장 큰 값 · 최소 MIN_SCALE
+    ch.set_data([(5, 0, 0.2, 6.1, "c")])
+    assert ch.scale() == 6.1
+    ch.set_data([(1, 0, None, None, "d")])
+    assert ch.scale() == float(charts.FormBars.MIN_SCALE)
+    ch.set_data([])
+    ch.grab()
+    assert ch.marks == []
+
+
+def test_143_avg_bar_mark():
+    lst = widgets.AvgBarList()
+    rows = [widgets.AvgBar("위", 12.0, "12", mark=11.0), widgets.AvgBar("아래", 8.0, "8", mark=50.0),
+            widgets.AvgBar("없음", 9.0, "9")]
+    lst.set_rows(rows, base=10.0)
+    d = lst.bar_delegate
+    rect = QRectF(0, 0, 400, d.row_height(lst.font()))
+
+    def seg(row, role):
+        return next((s for s in d.layout(row, rect, lst.font()) if s.role == role), None)
+    tr = seg(rows[0], "track").rect
+    mid = tr.center().x()
+    assert abs(seg(rows[0], "mark").rect.center().x() - (mid + tr.width() / 4)) < 1e-6, "눈금 자리가 기준과의 차이를 안 따른다"
+    assert abs(seg(rows[1], "mark").rect.center().x() - tr.right()) < 1e-6, "폭 밖 값이 끝에 안 붙었다"
+    assert seg(rows[2], "mark") is None, "눈금 값이 없는데 눈금을 그렸다"
+    # 눈금이 없는 줄은 예전 그림 그대로(막대 · 바탕 자리 같음)
+    old = [(s.role, s.rect) for s in d.layout(widgets.AvgBar("위", 12.0, "12"), rect, lst.font())]
+    new = [(s.role, s.rect) for s in d.layout(rows[0], rect, lst.font()) if s.role != "mark"]
+    assert old == new
+    assert d.colors(widgets.AvgBar("나", 12.0, "12", strong=True))["name"] == T.ACCENT
+    assert d.colors(rows[0])["name"] == T.TEXT and d.colors(rows[0])["mark"] == T.TEXT
+    # 그림 — 눈금 자리에 눈금 색이 있다
+    lst.resize(400, 200)
+    lst.show()
+    try:
+        _app.processEvents()
+        r0 = lst.visualRect(lst.model().index(0, 0))
+        img = lst.viewport().grab().toImage()
+        m = next(s for s in d.layout(rows[0], r0, lst.font()) if s.role == "mark").rect
+        x = int(m.center().x())
+        mark_px = sum(1 for y in range(int(m.top()), int(m.bottom()) + 1) for dx in (-1, 0, 1)
+                      if _px_count_one(img.pixelColor(x + dx, y), T.TEXT))
+        assert mark_px >= 6, mark_px
+    finally:
+        lst.close()
+
+
+def _px_count_one(c, color: str, tol: int = 40) -> bool:
+    c0 = QColor(color)
+    return abs(c.red() - c0.red()) + abs(c.green() - c0.green()) + abs(c.blue() - c0.blue()) < tol
 
 
 def test_80_detail_side_shows_players_average_rating():

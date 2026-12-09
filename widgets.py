@@ -1174,6 +1174,7 @@ class SparkDelegate(RowBorderDelegate):
         super().__init__(parent)
         self.spark_w = width
         self._plain = False
+        self.last_color: str | None = None   # 마지막에 그린 선 색 — 테스트가 읽는다(143 6)
 
     def initStyleOption(self, option, index) -> None:
         super().initStyleOption(option, index)
@@ -1223,23 +1224,88 @@ class SparkDelegate(RowBorderDelegate):
         values = index.data(SPARK_ROLE)
         if not values:
             return
+        r = self.deco_rect(option, index)
+        pts = self.points(list(values), r)
+        if not pts:
+            return
+        col = self.line_color(list(values))
+        self.last_color = col
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setPen(QPen(QColor(col), 1.5))
+        painter.drawPolyline(QPolygonF(pts))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(col))
+        painter.drawEllipse(pts[-1], 2.0, 2.0)   # 가장 최근 판
+        painter.restore()
+
+    def deco_rect(self, option, index) -> QRectF:
+        """글자 왼쪽 그림 자리(Qt 가 decoration 으로 비워 둔 곳) — 높이는 줄 높이의 절반 안팎."""
         o = QStyleOptionViewItem(option)
         self.initStyleOption(o, index)
         table = self.parent()
         style = table.style() if table is not None else QApplication.style()
         r = QRectF(style.subElementRect(QStyle.SubElement.SE_ItemViewItemDecoration, o, table))
         h = min(r.height(), max(8.0, option.rect.height() * 0.45))
-        r = QRectF(r.left() + 1, r.center().y() - h / 2, r.width() - 2, h)
-        pts = self.points(list(values), r)
-        if not pts:
+        return QRectF(r.left() + 1, r.center().y() - h / 2, r.width() - 2, h)
+
+    @staticmethod
+    def trend(values) -> int:
+        """143 6 — 뒤 절반 평균 − 앞 절반 평균이 config.SPARK_TREND_GAP 이상이면 1(오름) · −그 값 이하면 −1(내림) · 아니면 0.
+        점이 SPARK_TREND_MIN_N 보다 적으면 0. 홀수면 가운데 판은 양쪽 다 안 센다."""
+        if len(values) < config.SPARK_TREND_MIN_N:
+            return 0
+        h = len(values) // 2
+        d = sum(values[-h:]) / h - sum(values[:h]) / h
+        return 1 if d >= config.SPARK_TREND_GAP else -1 if d <= -config.SPARK_TREND_GAP else 0
+
+    def line_color(self, values) -> str:
+        return {1: T.CHART_UP, -1: T.CHART_DOWN}.get(self.trend(values), T.CHART_LINE)
+
+
+PIP_ROLE = Qt.ItemDataRole.UserRole + 5   # 143 2 — (백분위 | None, 색 갈래 1 좋음 · −1 나쁨 · 0 중립) · 칸에 붙여 정렬해도 행을 따라간다
+PIP_N = 5                                 # 칸 수 — 백분위 20 단위
+
+
+def pip_count(pct: float | None) -> int:
+    """백분위 → 채운 칸 수(0~PIP_N). 0~20 미만이 1칸 … 80 이상이 5칸 · 모르면 0."""
+    if pct is None:
+        return 0
+    return min(PIP_N, int(pct // (100 / PIP_N)) + 1)
+
+
+class PipDelegate(SparkDelegate):
+    """[분포 대비] 백분위 칸 글자 왼쪽에 5칸 막대(143 2). 자리 잡기는 평점 꺾은선과 같다(그림 자리를 빌린다).
+    채운 칸 색은 칸 데이터의 갈래 — 좋음·나쁨은 habits.dist_tone 이 정한다(색 지표 셋이 양 끝일 때만)."""
+
+    GAP = 2.0
+
+    def __init__(self, parent=None, width: int = config.Q1_SPARK_W):
+        super().__init__(parent, width)
+        self.last_fill: str | None = None   # 테스트가 읽는다
+
+    @staticmethod
+    def fill_color(tone: int) -> str:
+        return {1: T.GOOD_FILL, -1: T.BAD_FILL}.get(tone, T.CHART_NEUTRAL)
+
+    def paint(self, painter, option, index) -> None:
+        RowBorderDelegate.paint(self, painter, option, index)
+        data = index.data(PIP_ROLE)
+        if not data:
             return
+        pct, tone = data
+        r = self.deco_rect(option, index)
+        h = min(r.height(), 8.0)
+        w = (r.width() - self.GAP * (PIP_N - 1)) / PIP_N
+        filled = pip_count(pct)
+        fill = self.fill_color(tone)
+        self.last_fill = fill
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        painter.setPen(QPen(QColor(T.CHART_LINE), 1.5))
-        painter.drawPolyline(QPolygonF(pts))
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(T.CHART_LINE))
-        painter.drawEllipse(pts[-1], 2.0, 2.0)   # 가장 최근 판
+        for i in range(PIP_N):
+            painter.setBrush(QColor(fill if i < filled else T.PANEL_2))
+            painter.drawRoundedRect(QRectF(r.left() + i * (w + self.GAP), r.center().y() - h / 2, w, h), 1.5, 1.5)
         painter.restore()
 
 
@@ -3422,6 +3488,8 @@ class AvgBar:
     icon: tuple = ()
     key: object = None
     tip: str = ""
+    mark: float | None = None        # 143 7 — 막대 위 흰 눈금 값(내 점수 등). 없으면 지금 그림 그대로 · 막대 폭 밖이면 끝에 붙인다
+    strong: bool = False             # 143 7 — 내 줄(이름·값을 강조 색으로)
 
     @property
     def accessible(self) -> str:
@@ -3434,6 +3502,7 @@ class AvgBarDelegate(QStyledItemDelegate):
     PAD_Y = 4
     BAR_H = 10
     BAR_MIN_W = 2.0                  # 기준과 아주 조금 다른 값도 방향이 보이게
+    MARK_W = 2.0                     # 143 7 눈금 폭
     NAME_MAX = 0.4                   # 이름 칸 상한(폭 대비)
 
     def __init__(self, view: "AvgBarList"):
@@ -3479,6 +3548,11 @@ class AvgBarDelegate(QStyledItemDelegate):
             mid = bar_left + width / 2
             bw = max(self.BAR_MIN_W, width / 2 * abs(row.value - v.base) / v.max_dev)
             segs.append(CardSeg("bar", QRectF(mid if row.value > v.base else mid - bw, top, bw, self.BAR_H), "", 0))
+        if row.mark is not None and width > 0:
+            mid = bar_left + width / 2
+            f = (row.mark - v.base) / v.max_dev if v.max_dev > 0 else 0.0
+            x = mid + width / 2 * max(-1.0, min(1.0, f))
+            segs.append(CardSeg("mark", QRectF(x - self.MARK_W / 2, top - 3, self.MARK_W, self.BAR_H + 6), "", 0))
         return segs
 
     def overflow(self, row: AvgBar, width: int, base: QFont) -> list[str]:
@@ -3490,8 +3564,9 @@ class AvgBarDelegate(QStyledItemDelegate):
         above = row.value is not None and row.value >= self.view.base
         good = above if self.view.higher_better else not above
         # 79 — 기준(점선) 이상 = 좋음 초록 · 아래 = 나쁨 빨강(예전 강조 초록 / 주의 노랑은 뜻이 안 읽혔다 — 피드백 18)
-        return {"bar": T.GOOD_FILL if good else T.BAD_FILL, "text": T.TEXT, "n": T.TEXT_DIM, "name": T.TEXT,
-                "track": T.PANEL_2, "base": T.TEXT_DIM}
+        ink = T.ACCENT if row.strong else T.TEXT
+        return {"bar": T.GOOD_FILL if good else T.BAD_FILL, "text": ink, "n": T.TEXT_DIM, "name": ink,
+                "track": T.PANEL_2, "base": T.TEXT_DIM, "mark": T.TEXT}
 
     def paint(self, painter, option, index) -> None:
         row = index.data(ROW_ROLE)
@@ -3509,7 +3584,7 @@ class AvgBarDelegate(QStyledItemDelegate):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         segs = self.layout(row, option.rect, option.font)
         for s in segs:
-            if s.role in ("track", "bar"):
+            if s.role in ("track", "bar", "mark"):
                 path = QPainterPath()
                 path.addRoundedRect(s.rect, T.BAR_RADIUS, T.BAR_RADIUS)
                 p.fillPath(path, QColor(col[s.role]))

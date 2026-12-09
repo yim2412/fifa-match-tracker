@@ -422,6 +422,14 @@ class Chip:
 
 # 구단주 분포(49단계)로 판정하는 칩 — 나머지 칩(유효슛 비율)은 분포에서 뺀 지표라 늘 같은 경기 상대 대비(ROADMAP 49단계)
 DIST_CHIP_KEYS = ("finish", "tackle_rate")
+# 143 2 — [분포 대비] 칸 막대에 좋음·나쁨 색을 칠하는 지표. 칩 둘에 문장(analysis._creation_rules)이 분포로 판정하는
+# 유효슛당 골을 더한 셋 — 슛 수·롱 스루 비율·점유율은 스타일이라 끝에 있어도 중립(1회차 [상] 1 · 2회차 [중])
+DIST_COLOR_KEYS = DIST_CHIP_KEYS + ("goals_per_on_target",)
+
+
+def dist_tone(key: str, side: int) -> int:
+    """칸 막대 색 갈래 — 색 지표가 양 끝 판정(dist_side)이면 그 쪽(1 좋음 · −1 나쁨), 아니면 0(중립)."""
+    return side if key in DIST_COLOR_KEYS else 0
 
 
 @dataclass(frozen=True)

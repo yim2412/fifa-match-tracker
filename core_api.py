@@ -43,7 +43,7 @@ from habits import (GOAL_KIND_NOTE, GOAL_KINDS, MAX_LEAD, Chip, DivisionRun, Div
                     division_runs, division_stays, goal_flow, half_share_diff, paired_diff, pct, side_totals, strength_chips,
                     AttackRoutes, ROUTES, RouteRow, attack_routes, classify_route,
                     HabitBin, HabitTable, Luck, RequiredRow, StreakBaseline, daily_luck, habit_tables, luck_expected,
-                    streak_baseline, streak_key, DistBasis, dist_basis, dist_judged, DistRow, DistTable, dist_table,
+                    streak_baseline, streak_key, DistBasis, dist_basis, dist_judged, DistRow, DistTable, dist_table, DIST_COLOR_KEYS, dist_tone,
                     METRICS as HABIT_METRICS, N19_CHIP_KEYS, PosCell, PosLevel, pos_level,
                     DaySummary, FirstReach, ScoreReport, club_day, day_delta, decisive_rate, first_reach, score_report,
                     CalDay, CalSummary, cal_summary, calendar_days, Run as HistoryRun, history_runs)
@@ -56,6 +56,7 @@ from sessions import (PlayTime, Session, SessionLuck, SessionRow, SizeBin, Strea
                       play_time, session_luck, session_rows, size_bins, split_sessions, streak_break,
                       PaceSide, SeasonPace, SeasonReview, SeasonSpan, StreakNote, season_pace, season_review,
                       EloPace, EloSpan, Milestone, PaceRow, PaceSummary, ProgressPair, elo_milestones, elo_pace, elo_pace_span, elo_pace_summary, elo_progress_pairs, share_pct, season_spans, stored_spans, streak_note, today_wdl, top_scorer,
+                      WeekCard, WeekReview, week_band, week_cards,
                       DIVISION_LABELS as BREAK_DIVISION_LABELS, FORMATION_LABELS as BREAK_FORMATION_LABELS)
 from ownerdist import OwnerDist, PosDist, StrataDist, load_dist as load_owner_dist, load_pos_dist, load_strata, stratum_of
 from predict_check import judge_row as judge_predict_row, results as predict_final_results
@@ -111,6 +112,7 @@ from stats import (
     shot_type_breakdown, team_color_baseline, team_color_mixed, team_color_stats, team_profile, time_of_day_rates,
     time_weekday_rates, VERSUS_ROWS, VersusLine, VersusProfile, versus_profile,
     MATCH_VERSUS_ROWS, MatchGoal, TimedShot, latest_match_with, match_goals, match_mvp, match_shots, match_sides, match_versus, went_to_extra,
+    FormBar, form_bars,
     ShootoutKeeper, shootout_keepers, shot_type_counts,
     Scorer, ShotSide, ShotSummary, shot_summary,
     trade_hint, TIME_BANDS, TRADE_HINT_GAMES, WEEKDAYS,
@@ -137,6 +139,7 @@ __all__ = [
     # habits·ownerdist — 구단주 분포 판정(49단계 조각 ②) · 받기(ownerdist.run_round)는 로더가 부른다
     "DistBasis", "dist_basis", "dist_judged", "HABIT_METRICS", "N19_CHIP_KEYS", "OwnerDist", "load_owner_dist",
     "DistRow", "DistTable", "StrataDist", "dist_table", "load_strata", "stratum_of",   # 97 X3 분포 대비
+    "DIST_COLOR_KEYS", "dist_tone",   # 143 분포 대비 칸 막대 색
     "PosCell", "PosDist", "PosLevel", "load_pos_dist", "pos_level",   # C4 자리별 수준(50단계 ③)
     # habits — N16 운 범위 · A3 연승·연패 우연 기준 · N20 경기 습관(2.7.1)
     "HabitBin", "HabitTable", "Luck", "RequiredRow", "StreakBaseline", "daily_luck", "habit_tables", "luck_expected",
@@ -155,6 +158,7 @@ __all__ = [
     "play_time", "session_luck", "session_rows", "size_bins", "split_sessions", "streak_break",
     "PaceSide", "SeasonPace", "SeasonReview", "SeasonSpan", "StreakNote", "season_pace", "season_review",
     "EloPace", "EloSpan", "Milestone", "PaceRow", "PaceSummary", "ProgressPair", "elo_milestones", "elo_pace", "elo_pace_span", "elo_pace_summary", "elo_progress_pairs", "share_pct", "season_spans", "stored_spans", "streak_note", "today_wdl", "top_scorer",
+    "WeekCard", "WeekReview", "week_band", "week_cards",   # 143 주별 카드
     "BREAK_DIVISION_LABELS", "BREAK_FORMATION_LABELS",
     # habits — N18 공격 루트(2.7.1)
     "AttackRoutes", "ROUTES", "RouteRow", "attack_routes", "classify_route",
@@ -220,6 +224,7 @@ __all__ = [
     "time_weekday_rates", "trade_hint", "TIME_BANDS", "TRADE_HINT_GAMES", "WEEKDAYS",
     "VERSUS_ROWS", "VersusLine", "VersusProfile", "versus_profile",   # 65 M1 대시보드 나와 상대
     "MATCH_VERSUS_ROWS", "MatchGoal", "TimedShot", "latest_match_with", "match_goals", "match_mvp", "match_shots", "match_sides", "match_versus", "went_to_extra",   # 65 M3 경기 상세 창
+    "FormBar", "form_bars",   # 143 대시보드 최근 경기 득실 막대
     "ShootoutKeeper", "shootout_keepers", "shot_type_counts",   # 65 M6 승부차기 상대 GK · 슛 타입 분포
     "Scorer", "ShotSide", "ShotSummary", "shot_summary",   # 65 M8 슛 맵 오른쪽 패널
     # stats — A2 FC 보상(43단계)
@@ -242,7 +247,8 @@ _F_MATCHES = ("current_streak", "longest_streaks", "opponent_stats", "period_sta
               "moving_win_rate", "mixed_of_matches", "habit_tables", "streak_baseline", "streak_key", "split_sessions",
               "streak_break", "streak_note", "rival", "after_streak_rates", "team_color_baseline", "team_color_mixed",
               "team_color_stats", "time_of_day_rates", "time_weekday_rates", "my_day_rate",
-              "wdl", "error_count", "decided_shots", "recent_games")
+              "wdl", "error_count", "decided_shots", "recent_games",
+              "week_cards")   # 143 주별 카드 — 승·무·패·득실만 낸다
 _F_DETAILS = ("mixed_of_details", "goal_flow", "half_share_diff", "side_totals", "attack_routes", "top_scorer",
               "day_player", "last_play_day", "latest_day_player", "opp_rank_table", "key_players", "aggregate_players",
               "clutch_summary", "discipline_stats", "division_stats", "finishing_ranking", "formation_stats",
@@ -262,6 +268,7 @@ FILTER_PLAN: dict[str, tuple[str, tuple[str, ...]]] = {
     **{n: ("F", ("matches",)) for n in _F_MATCHES},
     **{n: ("F", ("details",)) for n in _F_DETAILS},
     "narrate": ("F", ("matches", "details")),
+    "form_bars": ("F", ("matches", "details")),   # 143 — 옆 결과 점(recent_games)과 같은 판(1회차 [상] 3)
     "compare_summary": ("F", ("my_details", "opp_details")),   # U9: 상대 쪽 상세도 같은 판이 빠진다
     "line_pairs": ("F", ("my_details", "opp_details")),
     # 섞임 — 승·무·패(F)와 FC·등급·점수(S)를 한 함수가 같이 낸다. 원래 함수의 exclude= 가 승·무·패 쪽만 뺀다
@@ -284,7 +291,7 @@ FILTER_PLAN: dict[str, tuple[str, tuple[str, ...]]] = {
     **{n: ("S", ()) for n in (
         "headline", "streak_min_n", "parse_match", "team_rating", "division_icon_index", "is_mixed", "is_weak",
         "rated", "win_pct", "division_runs", "division_stays", "paired_diff", "pct", "strength_chips", "dist_basis",
-        "dist_judged", "load_owner_dist", "dist_table", "load_strata", "stratum_of", "load_pos_dist", "pos_level",
+        "dist_judged", "load_owner_dist", "dist_table", "dist_tone", "load_strata", "stratum_of", "load_pos_dist", "pos_level",
         "daily_luck", "luck_expected", "history_runs", "club_values", "lineup_spids", "tc_material", "tc_lineups", "side_colors", "day_delta", "decisive_rate", "score_report", "club_head",
         "dd_band", "fc_rank_range", "rank_of", "reward_board", "top3", "is_minor_color", "minor_formations",
         "usage_counts", "match_context", "period_totals", "play_time", "session_luck", "session_rows", "size_bins",
@@ -303,7 +310,7 @@ FILTER_PLAN: dict[str, tuple[str, tuple[str, ...]]] = {
         "formation_label", "opponent_squad", "own_squad", "position_line", "ranker_targets", "ranker_values",
         "season_divisions", "season_id_of", "shot_distance_breakdown", "shot_type_breakdown",
         "trade_hint", "match_goals", "match_mvp", "match_shots", "match_sides", "match_versus", "went_to_extra",
-        "reward_for", "win_divisions", "win_rewards")},
+        "reward_for", "win_divisions", "win_rewards", "week_band")},
 }
 
 TRACE_ENV = "FIFA_FILTER_TRACE"   # 값이 있으면(테스트) 표 밖 이름까지 전부 감싸 불린 이름을 모은다(M43)

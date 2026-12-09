@@ -26,7 +26,7 @@ import xgmodel
 # 등급 상수·판정은 models 에 있다(A6 의 draw_possible 이 써서) — 예전 이름 그대로 다시 내보낸다.
 from models import (CHAMPION_DIVISION_ID, SUPER_CHAMPION_DIVISION_ID, RateMixin,  # noqa: F401
                     END_ABORT, END_FORFEIT_LOSE, END_FORFEIT_WIN, END_NORMAL, draw_possible_of, end_type,
-                    forfeit_loss, is_blank, is_champion_or_above, is_mixed, rated, result_of, team_rating, win_pct)
+                    MatchSummary, forfeit_loss, is_blank, is_champion_or_above, is_mixed, rated, result_of, team_rating, win_pct)
 
 SUB_POSITION = 28  # spposition 메타: 28=SUB(교체 명단)
 GK_POSITION = 0
@@ -2349,6 +2349,30 @@ def match_shots(detail: dict, ouid: str) -> list[TimedShot]:
             out.append(TimedShot(PERIOD_START_MIN.get(period, 0) + sec / 60, mine, r, xg, x, y,
                                  sp if isinstance(sp, int) else None, bool(sd.get("hitPost"))))
     out.sort(key=lambda s: s.minute)   # 파이썬 정렬은 안정 — 같은 분이면 먼저 담은 내 슛이 앞
+    return out
+
+
+@dataclass
+class FormBar:
+    """대시보드 최근 경기 득실 막대 한 판(143 4). xG 는 상세가 없으면 None(막대만 그린다)."""
+    match: MatchSummary
+    xg_for: float | None = None
+    xg_against: float | None = None
+
+
+def form_bars(matches: list[MatchSummary], details: list[dict], ouid: str, n: int) -> list[FormBar]:
+    """빈 판(MatchSummary.blank)을 뺀 최근 n 판, 오래된 것부터. matches 는 최신순 · F 라 표시한 판은 감싸개가 둘 다에서 뺀다
+    (옆 결과 점 recent_games 와 같은 판 — 1회차 [상] 3). xG 는 match_shots 와 같은 슛 거르기."""
+    by_id = {d.get("matchId"): d for d in details}
+    out = []
+    for m in [m for m in matches if not m.blank][:n][::-1]:
+        bar = FormBar(m)
+        d = by_id.get(m.match_id)
+        if d is not None:
+            shots = match_shots(d, ouid)
+            bar.xg_for = sum(s.xg for s in shots if s.mine)
+            bar.xg_against = sum(s.xg for s in shots if not s.mine)
+        out.append(bar)
     return out
 
 

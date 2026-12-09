@@ -1552,6 +1552,71 @@ class ResultDots(_Chart):
             self._hits.append((rect.adjusted(-GAP, -4, GAP, 4), tip))
 
 
+class FormBars(_Chart):
+    """최근 경기 득실 막대(143 4) — 오래된 것 → 최신. 가운데 선 위로 득점, 아래로 실점, 작은 점은 그 판 xG.
+    눈금은 판들의 득실·xG 중 가장 큰 값(최소 MIN_SCALE)이라 막대끼리 견줄 수 있다. 점이 없으면(상세 없음) 막대만."""
+
+    H = 84
+    BAR_W = 14
+    MIN_SCALE = 3
+    XG_R = 2.5
+
+    def __init__(self):
+        super().__init__(min_h=self.H)
+        self._items: list[tuple[int, int, float | None, float | None, str]] = []
+        self.marks: list[tuple[QRectF, QRectF, QPointF | None, QPointF | None]] = []   # 테스트가 읽는다(득점 막대 · 실점 막대 · xG 점 둘)
+
+    def set_data(self, items: list[tuple[int, int, float | None, float | None, str]]) -> None:
+        """items: (득점, 실점, 내 xG | None, 상대 xG | None, 툴팁 글)."""
+        self._items = list(items)
+        self.update()
+
+    def sizeHint(self) -> QSize:
+        return QSize(max(len(self._items), 1) * (self.BAR_W + 2 * GAP + 4), self.H)
+
+    def scale(self) -> float:
+        vals = [v for gf, ga, xf, xa, _ in self._items for v in (gf, ga, xf, xa) if v is not None]
+        return max([float(self.MIN_SCALE), *vals])
+
+    def paintEvent(self, event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        self._hits = []
+        self.marks = []
+        if not self._items:
+            self._empty(p)
+            return
+        n = len(self._items)
+        col_w = self.width() / n
+        bw = min(float(self.BAR_W), col_w - 2 * GAP)
+        mid = self.height() / 2
+        half = mid - self.XG_R - 1
+        sc = self.scale()
+        p.setPen(QPen(QColor(T.CHART_AXIS), 1))
+        p.drawLine(QPointF(0, mid), QPointF(self.width(), mid))
+        for i, (gf, ga, xf, xa, tip) in enumerate(self._items):
+            cx = (i + 0.5) * col_w
+            up = QRectF(cx - bw / 2, mid - half * gf / sc, bw, half * gf / sc)
+            down = QRectF(cx - bw / 2, mid + 1, bw, half * ga / sc)
+            p.setPen(Qt.PenStyle.NoPen)
+            for rect, color in ((up, T.CHART_UP), (down, T.CHART_DOWN)):
+                if rect.height() > 0:
+                    p.setBrush(QColor(color))
+                    p.drawRoundedRect(rect, 2, 2)
+            dots = []
+            for v, sign in ((xf, -1), (xa, 1)):
+                if v is None:
+                    dots.append(None)
+                    continue
+                c = QPointF(cx, mid + sign * half * v / sc)
+                p.setPen(QPen(QColor(T.PANEL), 1))
+                p.setBrush(QColor(T.TEXT))
+                p.drawEllipse(c, self.XG_R, self.XG_R)
+                dots.append(c)
+            self.marks.append((up, down, dots[0], dots[1]))
+            self._hits.append((QRectF(i * col_w, 0, col_w, self.height()), tip))
+
+
 class HBarList(_Chart):
     """가로 막대 몇 줄 — (이름, 값 0~100, 오른쪽 글, 툴팁[, 흐림]). 한 계열이라 범례 없음.
 
