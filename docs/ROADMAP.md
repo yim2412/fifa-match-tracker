@@ -249,7 +249,7 @@ M2 결과에 따라 시세 받기 길(`cardcollect` 또는 `squadcmp`)이 늘 �
 
 조각: ① 계산과 부품(1의 계산 · 2의 대리자 · 4의 그래프 · 6 · 7의 눈금) ② 화면 연결과 산출 방법 글 · 스모크 · 창 크기 · exe 실화면.
 
-**조각 ① 끝(12-09)**: `sessions.week_cards`·`week_band`(`WeekCard`·`WeekReview` · F) · `habits.DIST_COLOR_KEYS`·`dist_tone` · `widgets.PipDelegate`·`pip_count`·`PIP_ROLE`(UserRole + 5) · `stats.form_bars`(F)·`charts.FormBars` · `SparkDelegate.trend`·`line_color` · `AvgBar.mark`·`strong`. 상수는 `config.WEEK_*`·`FORM_BARS_N`·`SPARK_TREND_*`, 색은 `theme.WEEK_BANDS`. 화면에는 아직 안 붙였습니다(꺾은선 색만 이미 있는 표에 바로 보입니다). 조각 ② 가 할 것: 1·3·4·5·7 화면 연결 · 2 는 [분포 대비] 백분위 열에 `PIP_ROLE` 싣기 · 산출 방법 글(주별 5단계 · 무승부 분모 · 꺾은선 식 · 칸 막대 색 지표 셋) · 용어 말풍선 · 창 크기 · 둘러보기 · exe.
+**조각 ① 끝(12-09)**: `sessions.week_cards`·`week_band`(`WeekCard`·`WeekReview` · F) · `habits.DIST_COLOR_KEYS`·`dist_tone` · `widgets.PipDelegate`·`pip_count`·`PIP_ROLE`(UserRole + 5) · `stats.form_bars`(F)·`charts.FormBars` · `SparkDelegate.trend`·`line_color` · `AvgBar.mark`·`strong`. 상수는 `config.WEEK_*`·`FORM_BARS_N`·`SPARK_TREND_*`, 색은 `theme.WEEK_BANDS`. 화면에는 아직 안 붙였습니다(꺾은선 색만 이미 있는 표에 바로 보입니다). **조각 ① diff 리뷰 끝(12-13 · Opus 1명 · [상] 0 · [중] 1)**: [중] 득실 막대(`FORM_BARS_N` 10 · 빈 판 뺌)와 바로 위 결과 점(`DOTS_N` 20 · 빈 판 셈)은 판이 다릅니다. 1회차 [상] 3 이 막대를 F 로 만든 까닭이 "결과 점과 같은 판" 이었는데, 몰수·오류로 끝난 판이 최근에 있으면 점에는 있고 막대에는 없습니다. 아래에 붙이면 칸도 안 맞습니다(20칸과 10칸). 조각 ② 에서 고칩니다: 막대 개수를 `DOTS_N` 과 같게 하고, 빈 판은 빼지 않고 막대 없는 빈 칸으로 둡니다(말풍선에 "기록이 끊긴 판"). 나머지(주별 칸 나누기 · 진행 중 시즌 끝 · 표본 흐림 · 칸 막대 색 지표 셋과 `dist_side` 방향 · 꺾은선 절반 평균 · 눈금 끝 붙이기 · `PipDelegate` 자리 잡기)는 계획과 맞습니다. 조각 ② 가 할 것: 1·3·4·5·7 화면 연결 · 2 는 [분포 대비] 백분위 열에 `PIP_ROLE` 싣기 · 산출 방법 글(주별 5단계 · 무승부 분모 · 꺾은선 식 · 칸 막대 색 지표 셋) · 용어 말풍선 · 창 크기 · 둘러보기 · exe.
 
 ### 144 그림 ② (새 계산이 조금 있음)
 
