@@ -15862,6 +15862,10 @@ def test_game_colors_95_ink_and_level():
     card.set_mode(True, None)
     card.set_name("a", 7)
     assert T.LEVEL not in card._head_name.text(), "초록 머리 위에 파랑 레벨"
+    # 초록 머리 줄엔 태그가 없다 — 서식 글로 못 박으면 &nbsp; 가 글자 그대로 찍힌다(3.20.1 실화면)
+    assert "&nbsp;" in card._head_name.text() and card._head_name.textFormat() == Qt.TextFormat.RichText
+    card.set_name("a<b")
+    assert card._head_name.text() == "a&lt;b", card._head_name.text()
 
 
 def test_pitch_field_game_grass_95():

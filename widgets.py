@@ -1538,6 +1538,8 @@ class RankerCard(QFrame):
         head_v.setSpacing(4)
 
         self._head_name = QLabel("-")
+        # 늘 서식 글 — 초록 머리 줄엔 태그가 없어 자동 판정이 일반 글로 읽고 &nbsp; 를 그대로 찍었다(95 ~ 3.20.1)
+        self._head_name.setTextFormat(Qt.TextFormat.RichText)
         nf = QFont()
         nf.setBold(True)
         nf.setPointSize(T.PT_XL)
@@ -1669,7 +1671,7 @@ class RankerCard(QFrame):
     def set_name(self, text: str, level=None) -> None:
         """헤더 안 이름·레벨 줄 — level 을 주면 "Lv.N" 을 게임 랭킹처럼 레벨 색으로(95). 초록 머리(랭커)에선 머리 글자색 그대로."""
         if level is None:
-            self._head_name.setText(text)
+            self._head_name.setText(html.escape(text))
             return
         lv = html.escape(f"Lv.{level}")
         if self._head_name.styleSheet().startswith(f"color: {T.ON_PRIMARY}"):
