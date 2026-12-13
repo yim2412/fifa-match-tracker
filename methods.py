@@ -215,7 +215,7 @@ def sections(names: dict | None = None) -> list[tuple[str, str]]:
 <ul>
 <li><b>평점 꺾은선 색</b>: [선수 지표] 평점 칸의 최근 평점을 앞 절반과 뒤 절반으로 나눠, 뒤 절반 평균이 {config.SPARK_TREND_GAP:g} 이상 높으면 초록,
 {config.SPARK_TREND_GAP:g} 이상 낮으면 빨강입니다. 점이 {config.SPARK_TREND_MIN_N}개보다 적으면 색을 칠하지 않습니다. 한 판 평점은 크게 흔들려서 처음과 끝만 견주면 거의 모든 줄에 색이 붙었습니다.</li>
-<li><b>선수 상위 3명</b>: 출전이 {analysis.MIN_PLAYER_GAMES}경기 이상인 선수만 셉니다. 골, 도움, 공격 포인트는 GK 를 빼고, 0이면 넣지 않습니다.
+<li><b>선수 상위 3명</b>: 출전이 {analysis.MIN_PLAYER_GAMES}경기 이상이고, 고른 범위에서 가장 많이 뛴 선수 출전의 {config.TOP_CARD_MIN_SHARE * 100:.0f}% 이상인 선수만 셉니다. 몇 판만 뛴 교체 선수가 위에 서지 않게 하려는 것입니다. 골, 도움, 공격 포인트는 GK 를 빼고, 0이면 넣지 않습니다.
 값이 같으면 출전이 많은 선수가 앞입니다. 평점은 경기당 평균이라 [합계 | 경기당] 을 바꿔도 그대로입니다.</li>
 <li><b>분포 대비 칸 막대</b>: 백분위를 20 단위 다섯 칸으로 채웁니다. 색은 {", ".join(habits.METRICS[k].label for k in habits.DIST_COLOR_KEYS)} 셋이
 양 끝에 있을 때만 칠합니다. 이 셋은 높을수록 좋다고 볼 수 있지만, 슛 수나 점유율은 많다고 좋은 것이 아니라서 끝에 있어도 색을 칠하지 않습니다.</li>

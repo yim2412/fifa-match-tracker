@@ -18124,6 +18124,21 @@ def test_143_player_top_cards():
     assert tp(ps, ok, "goal", True) == [(4, 1.0), (0, 0.5)], tp(ps, ok, "goal", True)
     assert tp(ps, ok, "rating", False) == tp(ps, ok, "rating", True) == [(2, 8.0), (4, 7.5), (0, 7.0)], "평점에서 GK 를 뺐거나 전환에 바뀌었다"
     assert tp(ps, [True] * 5, "rating", False)[0] == (1, 9.9), "출전 미달 규칙이 아니라 다른 것이 B 를 뺐다"
+    # 최다 출전 비율 문턱(12-14 실화면 — 6경기 교체 선수가 평점 1위) · 표의 출전 충분(ok)과 따로 · 기본값이 아닌 값으로 배선도 잰다
+    sub = [P("주전", 20, 100, 30, 6.5), P("교체", 20, 9, 2, 9.0), P("반주전", 20, 10, 4, 7.0)]
+    keep_share = config.TOP_CARD_MIN_SHARE
+    try:
+        config.TOP_CARD_MIN_SHARE = 0.0
+        assert tp(sub, [True] * 3, "rating", False)[0] == (1, 9.0), "문턱 없이도 교체가 1위가 아니면 아래 단언이 빈다"
+        config.TOP_CARD_MIN_SHARE = 0.1   # 문턱 10경기 — 9경기 교체만 빠진다(경계 10 은 남는다)
+        assert tp(sub, [True] * 3, "rating", False) == [(2, 7.0), (0, 6.5)], tp(sub, [True] * 3, "rating", False)
+        sub[0].games = 95                 # 9.5 → 올려서 10경기(내리면 9경기 교체가 들어온다)
+        assert tp(sub, [True] * 3, "rating", False)[0] == (2, 7.0), tp(sub, [True] * 3, "rating", False)
+        sub[0].games = 100
+        config.TOP_CARD_MIN_SHARE = 0.5   # 배선 — 설정을 읽는가(문턱 50경기면 주전만)
+        assert tp(sub, [True] * 3, "goal", False) == [(0, 30.0)], tp(sub, [True] * 3, "goal", False)
+    finally:
+        config.TOP_CARD_MIN_SHARE = keep_share
     import core_api
     keep = core_api.MIN_PLAYER_GAMES
     core_api.MIN_PLAYER_GAMES = 1

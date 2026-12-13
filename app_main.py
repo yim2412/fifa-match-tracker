@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import gc
 import html
+import math
 import sqlite3
 import sys
 import tempfile
@@ -18538,10 +18539,12 @@ class MainWindow(QMainWindow):
     @staticmethod
     def top_players(players: list, enough: list[bool], attr: str, per_game: bool, n: int = TopPlayersCard.N) -> list[tuple[int, float]]:
         """한 지표의 (선수 번호, 값) 1~n위. 출전이 MIN_PLAYER_GAMES 미만이면 뺀다 · 골·도움·공격 포인트는 GK 를 뺀다(표의 최고·최저와
-        같은 규칙) · 값이 0 이하면 뺀다 · 평점은 이미 경기당이라 per_game 을 안 본다 · 같은 값이면 출전이 많은 쪽, 그다음 이름."""
+        같은 규칙) · 값이 0 이하면 뺀다 · 평점은 이미 경기당이라 per_game 을 안 본다 · 같은 값이면 출전이 많은 쪽, 그다음 이름.
+        카드는 그 범위 최다 출전의 config.TOP_CARD_MIN_SHARE 이상 뛴 선수만 센다(몇 판 뛴 교체 선수가 1위에 서지 않게)."""
+        floor = math.ceil(max((p.games for p in players), default=0) * config.TOP_CARD_MIN_SHARE)
         cand = []
         for i, (p, ok) in enumerate(zip(players, enough)):
-            if not ok or (attr != "rating" and core.position_line(p.pos_code) == "GK"):
+            if not ok or p.games < floor or (attr != "rating" and core.position_line(p.pos_code) == "GK"):
                 continue
             v = float(getattr(p, attr))
             if attr != "rating" and per_game:
