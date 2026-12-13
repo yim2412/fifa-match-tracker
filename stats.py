@@ -2354,20 +2354,25 @@ def match_shots(detail: dict, ouid: str) -> list[TimedShot]:
 
 @dataclass
 class FormBar:
-    """대시보드 최근 경기 득실 막대 한 판(143 4). xG 는 상세가 없으면 None(막대만 그린다)."""
+    """대시보드 최근 경기 득실 막대 한 판(143 4). xG 는 상세가 없으면 None(막대만 그린다) · 빈 판은 칸만(blank)."""
     match: MatchSummary
     xg_for: float | None = None
     xg_against: float | None = None
 
+    @property
+    def blank(self) -> bool:
+        return self.match.blank
+
 
 def form_bars(matches: list[MatchSummary], details: list[dict], ouid: str, n: int) -> list[FormBar]:
-    """빈 판(MatchSummary.blank)을 뺀 최근 n 판, 오래된 것부터. matches 는 최신순 · F 라 표시한 판은 감싸개가 둘 다에서 뺀다
-    (옆 결과 점 recent_games 와 같은 판 — 1회차 [상] 3). xG 는 match_shots 와 같은 슛 거르기."""
+    """최근 n 판, 오래된 것부터 — 바로 위 결과 점(recent_games)과 같은 판이다(1회차 [상] 3). matches 는 최신순 · F 라
+    표시한 판은 감싸개가 둘 다에서 뺀다. 빈 판(MatchSummary.blank)도 칸은 남긴다(그림이 빈 칸으로 그린다 · 빼면 점과
+    판이 어긋났다 — 143 조각 ① 리뷰 [중]). xG 는 match_shots 와 같은 슛 거르기 · 빈 판은 xG 를 안 센다."""
     by_id = {d.get("matchId"): d for d in details}
     out = []
-    for m in [m for m in matches if not m.blank][:n][::-1]:
+    for m in matches[:n][::-1]:
         bar = FormBar(m)
-        d = by_id.get(m.match_id)
+        d = None if m.blank else by_id.get(m.match_id)
         if d is not None:
             shots = match_shots(d, ouid)
             bar.xg_for = sum(s.xg for s in shots if s.mine)

@@ -244,13 +244,18 @@ def test_match_shots_88():
 
 
 def test_form_bars_143():
-    """143 4 — 최근 경기 득실 막대 재료: 빈 판을 뺀 최근 n 판(오래된 것부터) · xG 는 shot_map 과 같은 합 · 표시한 판은 F 로 빠진다."""
+    """143 4 — 최근 경기 득실 막대 재료: 결과 점과 같은 최근 n 판(오래된 것부터 · 빈 판도 칸으로) · xG 는 shot_map 과
+    같은 합 · 표시한 판은 F 로 빠진다."""
     import core_api as core
     ouid, _, details = _load()
     ms = sorted((parse_match(d, ouid) for d in details), key=lambda m: m.match_date, reverse=True)
-    # 실픽스처의 가장 최근 판(몰수)은 빈 판이다 — 그대로 넣으면 건너뛴다
+    # 실픽스처의 가장 최근 판(몰수)은 빈 판이다 — 건너뛰지 않고 칸을 남긴다(점과 같은 판 · 조각 ① 리뷰 [중])
     assert [m.blank for m in ms] == [True, False, False, False], [m.blank for m in ms]
-    assert [b.match.match_id for b in st.form_bars(ms, details, ouid, 3)] == [m.match_id for m in ms[1:]][::-1]
+    got = st.form_bars(ms, details, ouid, 3)
+    assert [b.match.match_id for b in got] == [m.match_id for m in ms[:3]][::-1], "빈 판을 건너뛰어 결과 점과 판이 어긋났다"
+    assert [b.match.match_id for b in got] == [m.match_id for m in core.recent_games(ms, 3)]
+    assert got[-1].blank and got[-1].xg_for is None and got[-1].xg_against is None, "빈 판에 xG 를 셌다"
+    assert not got[0].blank and got[0].xg_for is not None
     for m in ms:   # 아래는 네 판 모두 빈 판이 아니라고 두고 손으로 하나씩 바꾼다
         m.blank = False
     got = st.form_bars(ms, details, ouid, 3)
@@ -261,12 +266,10 @@ def test_form_bars_143():
         assert abs(b.xg_for - st.shot_map([d], ouid, mine=True).xg) < 1e-9
         assert abs(b.xg_against - st.shot_map([d], ouid, mine=False).xg) < 1e-9
     assert any(b.xg_for > 0 for b in got) and any(b.xg_against > 0 for b in got), "xG 가 전부 0 — 다른 무엇을 재고 있다"
-    # 빈 판은 건너뛰고 그 뒤 판으로 n 을 채운다 · 상세가 없는 판은 xG 없이 막대만
-    ms[0].blank = True
+    # 상세가 없는 판은 xG 없이 막대만
     got = st.form_bars(ms, [d for d in details if d["matchId"] != ms[1].match_id], ouid, 3)
-    assert [b.match.match_id for b in got] == [m.match_id for m in ms[1:4]][::-1]
-    assert got[-1].xg_for is None and got[-1].xg_against is None and got[0].xg_for is not None
-    ms[0].blank = False
+    assert got[1].match.match_id == ms[1].match_id and got[1].xg_for is None and got[1].xg_against is None
+    assert not got[1].blank and got[0].xg_for is not None
     # F 감싸개 — 표시한 판은 막대에서도 빠진다(옆 결과 점 recent_games 와 같은 판 · 1회차 [상] 3)
     core.set_excluded([ms[0].match_id])
     try:
@@ -2746,6 +2749,16 @@ def test_methods_page_reads_its_numbers_from_the_constants():
         config.FC_REWARDS = saved
         config.OPP_MIN_KNOWN = saved_min
     assert [t for t, _ in methods.sections()][:2] == ["승률", "기대득점(xG)"]
+    # 143 — 주별 성적·그림 표시 절도 상수에서 읽는다
+    keep143 = config.SPARK_TREND_GAP, config.DASH_RECENT_N, config.WEEK_BAND_EDGES
+    try:
+        assert "0.9 이상" not in methods.page_html() and "최근 33판" not in methods.page_html()
+        config.SPARK_TREND_GAP, config.DASH_RECENT_N, config.WEEK_BAND_EDGES = 0.9, 33, (41.0, 46.0, 54.0, 59.0)
+        page = methods.page_html()
+        assert "0.9 이상" in page and "최근 33판" in page and "41%, 46%, 54%, 59%를 경계로" in page
+    finally:
+        config.SPARK_TREND_GAP, config.DASH_RECENT_N, config.WEEK_BAND_EDGES = keep143
+    assert "결정력, 태클 성공, 유효슛당 골 셋" in methods.page_html(), "색 지표 셋이 habits.DIST_COLOR_KEYS 에서 안 왔다"
 
 
 # ── 63단계: 넥슨 시각은 UTC → 앱은 KST(matchtime) ─────────────────────────────

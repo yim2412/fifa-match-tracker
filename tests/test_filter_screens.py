@@ -148,6 +148,11 @@ def _dump(root) -> str:
             parts.append(repr(w.all_rows()))
         elif type(w).__module__.split(".")[0] in ("charts", "widgets", "dashboard"):
             for k, v in sorted(vars(w).items()):
+                # 위젯을 담은 목록(143 WeekStrip.cells 등)은 숫자가 아니라 자식 위젯 참조다 — 글은 위 QLabel 줄이 이미 모은다.
+                # 다시 그릴 때 새로 만드는 칸이면 주소가 바뀌어 같은 상태도 다르게 읽혔다
+                if isinstance(v, (list, tuple)) and any(isinstance(x, QWidget) or (isinstance(x, tuple) and any(
+                        isinstance(y, QWidget) for y in x)) for x in v):
+                    continue
                 if isinstance(v, _PLAIN) and not any(t in k.lower() for t in _SKIP_ATTR) and not k.startswith("__"):
                     parts.append(f"{type(w).__name__}.{k}={v!r}")
     return chr(10).join(parts)

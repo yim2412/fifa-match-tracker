@@ -1387,7 +1387,7 @@ def test_no_table_elides_at_min_or_default_size():
     import widgets
     # 메인 창의 표만 — 대화상자 안의 표(포지션 선수 · 선수 카드 [랭커 기록])는 열 때 생기고 앞 테스트가 열어 둔다
     tables = [t for t in _win.findChildren(widgets.FitTableWidget) if t.window() is _win]
-    assert len(tables) == 57, len(tables)   # 57 = 3.16.1 조각 2 [점수별 도달] 표(채운 표는 test_elo_compare_with_last_season_by_elapsed_day 가 잰다) · 56 = 3.16.1 [점수·예측] 견주기 비교 요약 표(채운 표는 test_elo_compare_with_last_season_by_elapsed_day 가 잰다) · 55 = 122 ③ [점수·예측] 같은 OVR 구간별 표(채운 표는 test_122_squad_cmp_… 가 잰다) · 54 = 97 조각 3 [영입 전후] 포메이션 표 · [성적 진단 › 분포 대비] 표(채운 표는 test_97_formation_view_… · test_distcmp_tab_… 가 잰다) · 52 = 97 조각 2 [시즌 돌아보기] 지난 시즌 같은 시점 표(채운 표는 test_review_page_… 가 잰다) · 51 = 97 조각 1 [플레이 기록] 표 다섯(세션 구간 · 세션 목록 · 연패 셋)과 [경기 습관] 요일 표(채운 표는 test_playlog_tabs_… 가 잰다) · 45 = 88 [내 기록] 업적 표(채운 표는 test_records_page_… 가 잰다) · 44 = 87 V3 [강화 비용] 시도 횟수 표(채운 표는 test_enhance_page_shows_result 가 잰다) · 43 = 68 C6 [주간 시세] 표(채운 표는 test_68_price_week_tab_… 가 잰다) · 42 = 83 [강화 비용] 단계 표·금액 구간 표(채운 표는 test_enhance_page_shows_result 가 잰다) · 40 = 82 [영입 전후] 표 둘 · 38 = 77 B [팀컬러 랭킹] 표가 [상대 팀컬러] 줄 목록으로 합쳐짐 · 39 = 67 R4 [주간 요약] 넷(급상승·하루 최다 승·구단가치 끝·주차)·R6 [보상] 구단가치별이 줄 목록·막대로 빠짐 · 44 = 67 R3 [팀컬러 승률]·R10 랭커 픽 셋·[추천] 카드가 줄 목록으로 빠짐 · 49 = 67 R1·R7 [가성비]·[구단가치] 둘·[메타 변화] 둘이 줄 목록(MetricRowList)으로 빠짐 · 54 = 65 M4 상대 전적이 표에서 줄 목록(RateRowList)으로 빠짐 · 55 = 65 M2 경기 목록이 표에서 카드(MatchCardList)로 빠짐 · 56 = 포지션 특성 [내 스쿼드](57 K12 — test_my_traits_…) · 55 = 스쿼드·이적 [이력](57 K4 — test_history_tab_… ) · 53~54 = 랭킹 추이 [보상] 두 표(57 K11 — test_top3_cards_and_reward_board_tab) · 52 = 선수로 구단주 찾기 [카드별·강화별 사용자](50단계 N30 — 채운 표는 test_card_owner_find_player_scope 가 확인) · 51 = 구단주 비교 [자리별](50단계 D1 — 채운 표는 test_compare_extra_tabs_… 가 잰다) · 50 = 성적 진단 [자리별 수준](50단계 C4 — 채운 표는 test_poslevel_… 가 확인) · 49 = 랭킹 추이 [예측 되짚기](50단계 B8 — 채운 표는 test_predict_check_tab_… 가 잰다) · 47~48 = 상대 전적 [상대 순위] 표 둘(2.9.1 N23)  # 13번째는 랭커와 비교(1.4.1) · 14~17 랭커 픽 셋 · 구단주 찾기 · 18~19 추천 둘(2.1.1) · 등급 체류(2.6.1)
+    assert len(tables) == 56, len(tables)   # 56 = 143 7 [점수·예측] 같은 OVR 구간 표가 막대 목록(AvgBarList)으로 빠짐 · 57 = 3.16.1 조각 2 [점수별 도달] 표(채운 표는 test_elo_compare_with_last_season_by_elapsed_day 가 잰다) · 56 = 3.16.1 [점수·예측] 견주기 비교 요약 표(채운 표는 test_elo_compare_with_last_season_by_elapsed_day 가 잰다) · 55 = 122 ③ [점수·예측] 같은 OVR 구간별 표(채운 표는 test_122_squad_cmp_… 가 잰다) · 54 = 97 조각 3 [영입 전후] 포메이션 표 · [성적 진단 › 분포 대비] 표(채운 표는 test_97_formation_view_… · test_distcmp_tab_… 가 잰다) · 52 = 97 조각 2 [시즌 돌아보기] 지난 시즌 같은 시점 표(채운 표는 test_review_page_… 가 잰다) · 51 = 97 조각 1 [플레이 기록] 표 다섯(세션 구간 · 세션 목록 · 연패 셋)과 [경기 습관] 요일 표(채운 표는 test_playlog_tabs_… 가 잰다) · 45 = 88 [내 기록] 업적 표(채운 표는 test_records_page_… 가 잰다) · 44 = 87 V3 [강화 비용] 시도 횟수 표(채운 표는 test_enhance_page_shows_result 가 잰다) · 43 = 68 C6 [주간 시세] 표(채운 표는 test_68_price_week_tab_… 가 잰다) · 42 = 83 [강화 비용] 단계 표·금액 구간 표(채운 표는 test_enhance_page_shows_result 가 잰다) · 40 = 82 [영입 전후] 표 둘 · 38 = 77 B [팀컬러 랭킹] 표가 [상대 팀컬러] 줄 목록으로 합쳐짐 · 39 = 67 R4 [주간 요약] 넷(급상승·하루 최다 승·구단가치 끝·주차)·R6 [보상] 구단가치별이 줄 목록·막대로 빠짐 · 44 = 67 R3 [팀컬러 승률]·R10 랭커 픽 셋·[추천] 카드가 줄 목록으로 빠짐 · 49 = 67 R1·R7 [가성비]·[구단가치] 둘·[메타 변화] 둘이 줄 목록(MetricRowList)으로 빠짐 · 54 = 65 M4 상대 전적이 표에서 줄 목록(RateRowList)으로 빠짐 · 55 = 65 M2 경기 목록이 표에서 카드(MatchCardList)로 빠짐 · 56 = 포지션 특성 [내 스쿼드](57 K12 — test_my_traits_…) · 55 = 스쿼드·이적 [이력](57 K4 — test_history_tab_… ) · 53~54 = 랭킹 추이 [보상] 두 표(57 K11 — test_top3_cards_and_reward_board_tab) · 52 = 선수로 구단주 찾기 [카드별·강화별 사용자](50단계 N30 — 채운 표는 test_card_owner_find_player_scope 가 확인) · 51 = 구단주 비교 [자리별](50단계 D1 — 채운 표는 test_compare_extra_tabs_… 가 잰다) · 50 = 성적 진단 [자리별 수준](50단계 C4 — 채운 표는 test_poslevel_… 가 확인) · 49 = 랭킹 추이 [예측 되짚기](50단계 B8 — 채운 표는 test_predict_check_tab_… 가 잰다) · 47~48 = 상대 전적 [상대 순위] 표 둘(2.9.1 N23)  # 13번째는 랭커와 비교(1.4.1) · 14~17 랭커 픽 셋 · 구단주 찾기 · 18~19 추천 둘(2.1.1) · 등급 체류(2.6.1)
     #                                        · 20~21 랭킹 추이 [메타 변화] 팀컬러·포메이션(2.3.1)
     #                                        · 22~37 메타 분석 11 · 주간 요약 5 · 순위 변동 2 · 카드별 1(2.4.1 — 빈 표는
     #                                          여기서 안 재고 test_rank_meta_tabs_draw_and_fit 가 채워서 잰다)
@@ -1613,6 +1613,13 @@ def test_dashboard_cards_filled_from_fixture():
     assert len(d.versus_rows) == 7 and all(vb.nums.text() != "—" for vb in d.versus_rows)
     assert len(d.dots._items) == 4, d.dots._items
     assert d.dots._items[-1][0] == "패"  # 오래된 것 → 최신, 최신이 0004 몰수패(108 U1 — 그 전엔 "오류")
+    # 143 4 — 득실 막대는 점과 같은 판을 같은 칸에 · 0004 는 기록이 끊긴 판이라 막대 없는 칸(조각 ① 리뷰 [중])
+    fb = d.form_bars._items
+    assert len(fb) == len(d.dots._items), (fb, d.dots._items)
+    assert [t.split("\n")[0] for *_, t in fb] == [t for _, t in d.dots._items], "막대와 점이 다른 판이다"
+    assert fb[-1][:4] == (None, None, None, None) and "기록이 끊긴 판" in fb[-1][4], fb[-1]
+    assert all(it[0] is not None for it in fb[:-1]) and any(it[2] is not None for it in fb[:-1]), fb
+    assert sum(it[0] for it in fb[:-1]) == 6, "막대 득점 합이 경기 득점과 다르다"
     assert sum(d.minute_chart._series[0][1]) == 6, d.minute_chart._series  # 득점 6골
     assert len(d.timeband_bars._rows) == 4
     assert len(d.rival_bars._rows) == 4
@@ -1640,6 +1647,7 @@ def test_dashboard_cards_keep_their_own_scope():
         assert d.rival_bars._rows == before_rivals  # 자주 만난 상대도 시즌 기준
         assert d.rivals.scope.text().startswith(_win._scope_text()), d.rivals.scope.text()
         assert len(d.dots._items) == 2
+        assert len(d.form_bars._items) == 2, "막대가 빠른 범위를 안 따른다"
         assert sum(d.minute_chart._series[0][1]) == before_goals
         # 개수만 보면 좁힌 2경기가 같은 시간대에 몰렸을 때 차이가 안 보인다 — 값 그대로 비교
         assert d.timeband_bars._rows == before_bands, (d.timeband_bars._rows, before_bands)
@@ -2912,6 +2920,13 @@ def test_distcmp_tab_empty_states_rows_and_stratum_column():
             assert by["결정력"][cols.index("내 층 평균")] == "-12.5%p" and by["경기당 슛"][cols.index("내 층 평균")] == "+0.5개", by
             assert by["태클 성공"][cols.index("내 층 평균")] == "—"
             assert all(r[cols.index("백분위")] == "5" and r[cols.index("양 끝")] == "하위 끝" for r in rows), rows
+            # 143 2 — 백분위 칸 막대 · 여섯 지표가 모두 하위 끝이어도 색은 색 지표 셋에만(나머지는 중립)
+            pc = cols.index("백분위")
+            assert isinstance(t.itemDelegateForColumn(pc), widgets.PipDelegate), "백분위 열에 칸 막대가 안 붙었다"
+            pips = [t.item(i, pc).data(widgets.PIP_ROLE) for i in range(t.rowCount())]
+            want = [(5.0, -1 if k in core.DIST_COLOR_KEYS else 0) for k in store.OWNER_METRICS]
+            assert pips == want, (pips, want)
+            assert sum(1 for _, tone in pips if tone) == 3, "색 지표가 셋이 아니다"
             tip = t.horizontalHeaderItem(layer).toolTip()
             assert tip.startswith(app_main.glossary.tip("dist_compare")) and "1~200 · 201~1,000 · 1,001~3,000위" in tip, tip
             assert "등급대가 아니라" in tip and tip == _win.lb_distcmp_summary.toolTip() + " " + _win.DISTCMP_STRATUM_TIP.format(
@@ -17057,6 +17072,38 @@ def test_143_pip_delegate():
         tb.deleteLater()
 
 
+def test_143_week_strip():
+    """143 1 — 주별 카드 부품: 칸 자리(한 줄 COLS) · 바탕 5단계 · 흐림 · 짧은 주 · 가장 좋았던·힘들었던 주 한 줄 · 범례."""
+    W = core.WeekCard
+    t0 = datetime(2026, 11, 5, 8)
+    wk = lambda k, w, d, l, rate, band, weak, full=True: W(k, t0 + timedelta(days=7 * k),   # noqa: E731
+                                                            t0 + timedelta(days=7 * k + (7 if full else 3.5)),
+                                                            w, d, l, 2 * w, 2 * l, rate, weak, band, full)
+    weeks = [wk(0, 10, 0, 2, 83.3, 4, False), wk(1, 3, 0, 9, 25.0, 0, False), wk(2, 2, 0, 1, 66.7, 4, True),
+             W(3, t0 + timedelta(days=21), t0 + timedelta(days=28)), wk(4, 5, 0, 5, 50.0, 2, False),
+             wk(5, 6, 0, 4, 60.0, 4, False, full=False)]
+    st = widgets.WeekStrip()
+    st.resize(1000, 400)
+    st.set_data(core.WeekReview(weeks, False, best=0, worst=1))
+    cells = st.cells
+    pos = [st.grid.getItemPosition(st.grid.indexOf(c))[:2] for c in cells]
+    assert pos == [(0, 0), (0, 1), (0, 2), (0, 3), (0, 4), (1, 0)], pos
+    assert [c.value.text() for c in cells] == ["83.3%", "25.0%", "66.7%", "—", "50.0%", "60.0%"]
+    assert cells[0].fill == T.WEEK_BANDS[4] and cells[1].fill == T.WEEK_BANDS[0] and cells[4].fill == T.WEEK_BANDS[2]
+    assert cells[2].fill == T.blend(T.PANEL, T.WEEK_BANDS[4], T.WEAK_MIX) != T.WEEK_BANDS[4], "표본이 모자란 주가 진하다"
+    assert cells[3].fill == T.PANEL != T.WEEK_BANDS[2] and cells[3].goals.text() == ""
+    assert T.TEXT_DIM in cells[2].value.styleSheet() and T.TEXT_DIM not in cells[0].value.styleSheet()
+    assert "표본" in cells[2].toolTip() and "표본" not in cells[0].toolTip(), cells[2].toolTip()
+    assert cells[5].cap.text() == "6주차 · 4일" and cells[0].cap.text() == "1주차", cells[5].cap.text()
+    assert st.note.text() == "가장 좋았던 주는 1주차(83.3%)이고 가장 힘들었던 주는 2주차(25.0%)입니다.", st.note.text()
+    st.set_data(core.WeekReview(weeks[:1], False, best=0, worst=None))
+    assert len(st.cells) == 1 and st.note.text() == "가장 좋았던 주는 1주차(83.3%)입니다.", st.note.text()
+    assert st.grid.count() == 1, ("다시 채웠는데 옛 칸이 격자에 남았다", st.grid.count())
+    st.set_data(core.WeekReview(weeks, False))
+    assert "고르지 않았습니다" in st.note.text()
+    assert [lb.text() for lb in st.legend] == ["40% 미만", "40~45%", "45~55%", "55~60%", "60% 이상"], [lb.text() for lb in st.legend]
+
+
 def test_143_form_bars_chart():
     import charts
     ch = charts.FormBars()
@@ -17073,6 +17120,26 @@ def test_143_form_bars_chart():
     assert abs(xf1.y() - (mid - half * 0.5)) < 1e-6 and abs(xa1.y() - (mid + half * 0.4 / 3)) < 1e-6, (xf1, xa1)
     assert xf2 is None and xa2 is None, "상세 없는 판에 xG 점을 찍었다"
     assert up1.center().x() < up2.center().x(), "오래된 판이 왼쪽"
+    # 조각 ① 리뷰 [중] — 칸은 위 결과 점과 같은 자리(같은 폭 · 같은 개수면 가운데가 같다)
+    dots = charts.ResultDots()
+    dots.resize(ch.width(), dots.minimumHeight())
+    dots.set_data([("승", "a"), ("패", "b")])
+    dsz = charts.ResultDots.slot_size(ch.width(), 2)
+    for i, (up, dn, _, _) in enumerate(ch.marks):
+        cx = charts.ResultDots.slot_left(dots.width(), 2, i) + dsz / 2
+        assert abs(dn.center().x() - cx) < 1e-6, ("막대가 점 칸에 안 섰다", i, dn.center().x(), cx)
+    assert charts.ResultDots.slot_left(200, 2, 1) - charts.ResultDots.slot_left(200, 2, 0) < 200 / 2, \
+        "점 간격이 폭 나누기와 같으면 이 검사는 칸 계산을 못 가린다"
+    # 기록이 끊긴 판 — 막대 · xG 점 없이 칸만
+    ch.set_data([(2, 1, 1.5, 0.4, "a"), (None, None, None, None, "끊김")])
+    img = ch.grab().toImage()
+    (_, _, _, _), (upb, dnb, xfb, xab) = ch.marks
+    assert upb.height() == 0 and dnb.height() == 0 and xfb is None and xab is None, ch.marks[1]
+    col = QRectF(upb.left(), 0, upb.width(), ch.height()).toRect()
+    assert _px_count(img.copy(col), T.CHART_UP) == 0 and _px_count(img.copy(col), T.CHART_DOWN) == 0, "빈 칸에 막대를 그렸다"
+    ch.set_data([(2, 1, 1.5, 0.4, "a"), (0, 3, None, None, "b")])
+    img = ch.grab().toImage()
+    (up1, dn1, xf1, xa1), (up2, dn2, xf2, xa2) = ch.marks
     # 색은 자리별로 — 득점 막대 안은 득점 색, 실점 막대 안은 실점 색(그림 전체로 세면 두 색을 바꿔도 둘 다 있어 통과했다)
     assert _px_count(img.copy(up1.toRect()), T.CHART_UP) > 20, "득점 막대 자리에 득점 색이 없다"
     assert _px_count(img.copy(dn2.toRect()), T.CHART_DOWN) > 20, "실점 막대 자리에 실점 색이 없다"
@@ -17639,6 +17706,25 @@ def test_82_arrivals_tab_shows_record_not_effect():
                 it = t.item(r, diff_col)
                 assert it.font().bold() == (it.text() == _win.ARRIVAL_DIFF_OUT), (order, r, it.text())
                 assert got[t.item(r, cols.index("선수")).text()] == it.text(), (order, r)
+            # 143 3 — 정렬한 뒤 줄을 고르면 카드가 그 줄(화면 줄 번호가 아니라 첫 칸의 열쇠 · 1회차 [상] 4)
+            card = _win.arrival_card
+            for r in range(2):
+                t.setCurrentCell(r, 0)
+                who = t.item(r, cols.index("선수")).text()
+                assert not card.isHidden() and card.title.text().startswith(who + " · "), (order, r, who, card.title.text())
+                assert card.cells[0][1].text() == t.item(r, cols.index("판수(앞/뒤)")).text().replace(" / ", " → "), (order, r)
+                assert card.cells[2][1].text() == t.item(r, cols.index("경기당 득실")).text(), (order, r)
+                assert card.diff.text() == f"득실 차이는 {got[who]}입니다." and \
+                    ("bold" in card.diff.styleSheet()) == (got[who] == _win.ARRIVAL_DIFF_OUT), (order, r, card.diff.styleSheet())
+        t.setCurrentCell(next(r for r in range(2) if t.item(r, cols.index("선수")).text() == "새 선수"), 0)
+        rep_row = next(x for x in _win.arrival_report.arrivals if x.sp_id == 100000012)
+        assert card.big.text() == f"승률 {rep_row.after.win_rate - rep_row.before.win_rate:+.1f}%p" and "앞 선수 빠진 선수" in card.title.text(), \
+            (card.big.text(), card.title.text())
+        sheets = card.styleSheet() + card.big.styleSheet() + card.diff.styleSheet()
+        assert T.GOOD not in sheets and T.BAD not in sheets, "전후 카드에 좋음·나쁨 색이 들어갔다(U2)"
+        _win.seg_arrivals.set_current(1, emit=True)
+        assert "→" in card.title.text() and card.title.text().split(" · ")[0] in {"100000001", "100000002"}, card.title.text()
+        _win.seg_arrivals.set_current(0, emit=True)
         # 이유 글은 보이는 칩 기준 — 이동만 없으면 그 칩에서만 뜬다
         only = core.arrival_report(_win._details_all, "me")
         only.moves = []
@@ -17653,6 +17739,7 @@ def test_82_arrivals_tab_shows_record_not_effect():
         _win._details_all = []
         _win._render_arrivals()
         assert t.rowCount() == 0 and str(config.ARRIVAL_MIN_GAMES) in _win.lb_arrivals_note.text()
+        assert _win.arrival_card.isHidden(), "줄이 없는데 전후 카드가 남았다"
     finally:
         _win._details_all, _win._ouid = keep[0], keep[1]
         _win._names.clear()
@@ -17699,6 +17786,8 @@ def test_97_formation_view_in_arrivals_tab():
         _win.seg_arrivals.set_current(2, emit=True)
         assert not t.isHidden() and _win.tbl_arrivals.isHidden() and _win.tbl_moves.isHidden()
         assert not _win.lb_arrivals_note.text(), _win.lb_arrivals_note.text()
+        assert _win.arrival_card.title.text().startswith("0-2-5-3-1 → 1-1-5-3-1 · ") and \
+            _win.arrival_card.cells[0][1].text() == "60 → 70", _win.arrival_card.title.text()   # 143 3 — 세 번째 표 재료는 formation_report.rows
         # 머리글 말풍선 · "효과" 라는 말을 안 쓴다(82 와 같은 말)
         assert t.horizontalHeaderItem(cols.index("득실 차이")).toolTip() and "선수도 같이" in t.horizontalHeaderItem(cols.index("같이 바뀜")).toolTip()
         words = cols + list(_win.ARRIVAL_VIEWS) + [_win.FORMATION_TOGETHER_TIP, _win.FORMATION_EMPTY]
@@ -18018,6 +18107,48 @@ def test_79_compare_table_marks_worse_side_red():
         _win._fill_compare_squad, _win._compare_last = saved
 
 
+def test_143_player_top_cards():
+    """143 5 — 상위 3명 규칙(출전 미달 · GK · 0 · 같은 값) · [합계 | 경기당] 은 카드에만 · 평점은 전환에 안 바뀐다 · 배선."""
+    tp = app_main.MainWindow.top_players
+    P = lambda name, pos, games, goal, rating=7.0: SimpleNamespace(   # noqa: E731
+        sp_id=hash(name), name=name, position="ST", pos_code=pos, games=games, goal=goal, assist=0, attack_point=goal,
+        rating=rating)
+    ps = [P("A", 20, 10, 5, 7.0), P("B", 20, 2, 3, 9.9), P("C", 0, 10, 9, 8.0), P("D", 20, 10, 0, 6.0), P("E", 20, 5, 5, 7.5)]
+    ok = [True, False, True, True, True]
+    assert core.position_line(0) == "GK" and core.position_line(20) != "GK", "가짜 선수의 자리 코드가 규칙을 못 가린다"
+    assert tp(ps, ok, "goal", False) == [(0, 5.0), (4, 5.0)], tp(ps, ok, "goal", False)   # C GK · D 0골 · B 출전 미달 · 같으면 출전 많은 A
+    assert tp(ps, ok, "goal", True) == [(4, 1.0), (0, 0.5)], tp(ps, ok, "goal", True)
+    assert tp(ps, ok, "rating", False) == tp(ps, ok, "rating", True) == [(2, 8.0), (4, 7.5), (0, 7.0)], "평점에서 GK 를 뺐거나 전환에 바뀌었다"
+    assert tp(ps, [True] * 5, "rating", False)[0] == (1, 9.9), "출전 미달 규칙이 아니라 다른 것이 B 를 뺐다"
+    import core_api
+    keep = core_api.MIN_PLAYER_GAMES
+    core_api.MIN_PLAYER_GAMES = 1
+    try:
+        _win.seg_player_tops.set_current(0, emit=True)
+        _win._render_players(_win._slice()[1])
+        players, enough = _win._player_top_src
+        assert players and all(enough)
+        for title, attr in _win.PLAYER_TOP_METRICS:
+            want = [(players[i].sp_id, v) for i, v in tp(players, enough, attr, False)]
+            assert _win.player_tops[title] == want, (title, _win.player_tops[title], want)
+            card = _win.player_top_cards[title]
+            shown = [(n.text(), v.text()) for _r, n, v in card.rows if not v.isHidden()]
+            assert len(shown) == len(want) and all(n == players[i].name for (n, _v), (i, _) in
+                                                    zip(shown, tp(players, enough, attr, False))), (title, shown)
+        goal_total = _win.player_tops["골"]
+        rating_total = _win.player_tops["평점"]
+        assert goal_total, "픽스처에 골을 넣은 선수가 없어 전환 검사가 빈다"
+        _win.seg_player_tops.set_current(1, emit=True)
+        assert _win.player_tops["평점"] == rating_total, "평점이 [경기당] 에 바뀌었다"
+        assert _win.player_tops["골"] != goal_total or all(v == int(v) for _s, v in goal_total), "[경기당] 이 골 값을 안 바꿨다"
+        assert _win.player_top_cards["골"].rows[0][2].text() == f"{_win.player_tops['골'][0][1]:.2f}"
+        assert _win.tbl_players.rowCount() == len(players), "카드 전환이 표를 건드렸다"
+    finally:
+        core_api.MIN_PLAYER_GAMES = keep
+        _win.seg_player_tops.set_current(0, emit=True)
+        _win._render_players(_win._slice()[1])
+
+
 def test_79_player_extremes_rule_and_wiring():
     pe = app_main.MainWindow.player_extremes
     assert pe([1, 5, 5, 0], [True, True, True, False]) == ({1, 2}, {0}), "GK·출전 미달(후보 밖)이 최저가 됐다"
@@ -18288,11 +18419,22 @@ def test_review_page_and_dashboard_streak_line_97():
             assert _win.review_data.span.label == "2026 시즌 B" and _win.review_data.games == 6 and _win.lb_review_partial.isHidden()
             assert _win.review_pace.prev_state == "empty" and "저장되어 있지 않습니다" in _win.lb_review_pace_note.text()
             assert _win._review_pick == "2026-09-10", "고른 시즌이 다시 그려도 유지돼야 한다"
+            # 143 1 — 주별 카드: 49일 시즌이라 7칸 · 여섯 판은 첫 주(9-10 8시부터) · 표본 6판이라 흐림 · 나머지 주는 빈 칸
+            cells = _win.review_weeks.cells
+            assert len(cells) == 7 and not _win.gb_review_weeks.isHidden(), len(cells)
+            assert (cells[0].cap.text(), cells[0].date.text(), cells[0].value.text()) == ("1주차", "9월 10일부터", "50.0%"), \
+                (cells[0].cap.text(), cells[0].date.text(), cells[0].value.text())
+            assert cells[0].wdl.text() == "3승 0무 3패" and cells[0].goals.text() == "득실 6:3 · 6판", (cells[0].wdl.text(), cells[0].goals.text())
+            assert cells[0].weak and cells[0].band == 2 and cells[0].fill != T.WEEK_BANDS[2], "표본 6판인데 흐리지 않았다"
+            assert config.WEEK_MIN_GAMES > 6, "표본 문턱이 6 이하면 위 흐림 검사가 아무것도 안 잰다"
+            assert all(c.band is None and c.value.text() == "—" and c.wdl.text() == "경기 없음" for c in cells[1:])
+            assert "고르지 않았습니다" in _win.review_weeks.note.text(), _win.review_weeks.note.text()
             # 시즌표가 없으면(웹 데이터 꺼짐) 빈 이유 한 줄 · 카드·표는 숨는다
             _win._rank_seasons = []
             _win._invalidate("review")
             assert "시즌표" in _win.lb_review_note.text() and not _win.lb_review_note.isHidden()
             assert _win.review_cards["판 수"].isHidden() and _win.tbl_review_pace.isHidden() and _win.review_data is None
+            assert _win.gb_review_weeks.isHidden(), "시즌표가 없는데 주별 카드가 남았다"
             _win._rank_seasons = list(seasons)
             _win._on_seasons_loaded(list(seasons))                    # 시즌표가 도착하면 보던 화면이 다시 그려진다
             assert _win.review_data is not None and _win.lb_review_note.isHidden()
@@ -20565,12 +20707,32 @@ def test_122_squad_cmp_screens():
         _win._render_squad_cmp()
         assert not _win.gb_squad_cmp.isHidden() and "+200점" in _win.lb_squad_cmp.text(), _win.lb_squad_cmp.text()
         assert "2,900점" in _win.lb_squad_cells.text(), _win.lb_squad_cells.text()
-        t = _win.tbl_squad_cells
-        rows = {t.item(r, 0).text(): r for r in range(t.rowCount())}   # 표는 정렬이 켜져 있어 순서를 보지 않는다
-        assert set(rows) == {"142 (나)", "141"}, rows
-        assert t.item(rows["142 (나)"], 2).font().bold() and not t.item(rows["141"], 2).font().bold()
-        assert t.item(rows["142 (나)"], 1).text() == "400" and t.item(rows["141"], 2).text() == "3,500"
-        _check_elisions([t])
+        # 143 7 — 표 대신 막대 목록 · 내 구간 줄 강조 · 줄마다 내 점수 눈금(막대 폭 밖이면 끝에 붙는다)
+        bars = _win.squad_cell_bars
+        rows = bars.rows()
+        assert [(r.name, r.text, r.n_text, r.strong) for r in rows] == [("OVR 141", "3,500점", "300명", False),
+                                                                      ("OVR 142 (나)", "3,600점", "400명", True)], rows
+        assert all(r.mark == 3800.0 for r in rows) and "내 점수 3,800점" in rows[0].tip, rows[0].tip
+        assert bars.base == 3550.0 and not bars.isHidden()
+        d = bars.bar_delegate
+        segs = {s.role: s.rect for s in d.layout(rows[0], QRectF(0, 0, 600, d.row_height(bars.font())), bars.font())}
+        assert abs(segs["mark"].center().x() - segs["track"].right()) < 1e-6, "막대 폭 밖 눈금이 끝에 안 붙었다"
+        assert d.colors(rows[1])["name"] == T.ACCENT != d.colors(rows[0])["name"], "내 구간 줄이 강조되지 않았다"
+        # 1280×720 에서 이름이 안 잘리고 막대 자리가 남는다(overflow 는 이름을 안 재서 따로) · 좁으면 잘린다(검사가 무언가를 잰다)
+        def squeezed(width: int) -> list:
+            out = []
+            for r in rows:
+                s = {x.role: x for x in d.layout(r, QRectF(0, 0, width, d.row_height(bars.font())), bars.font())}
+                if s["name"].full > s["name"].rect.width() + 0.5 or s["track"].rect.width() < 40:
+                    out.append(r.name)
+            return out
+        try:
+            _at_size(*app_main.MIN_WINDOW)
+            _show_widget(bars)
+            assert not squeezed(bars.viewport().width()), (bars.viewport().width(), squeezed(bars.viewport().width()))
+        finally:
+            _at_size(1600, 900)
+        assert squeezed(150), "좁은 폭에서도 다 들어간다 — 검사가 아무것도 안 잰다"
         _win._render_dashboard()
         assert "+200점" in _win.dashboard.lb_squad_cmp.text() and not _win.dashboard.lb_squad_cmp.isHidden()
         # 늦은 결과 — 요청 번호가 지난 것도, 열쇠(판본)가 지난 것도 버린다

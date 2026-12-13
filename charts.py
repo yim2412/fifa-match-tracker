@@ -1525,8 +1525,16 @@ class ResultDots(_Chart):
         return QSize(max(len(self._items), 1) * (self.D + GAP + 2), self.D + 4)
 
     def dot_size(self) -> float:
-        n = max(len(self._items), 1)
-        return max(self.MIN_D, min(self.D, self.width() / n - GAP - 2))
+        return self.slot_size(self.width(), len(self._items))
+
+    @classmethod
+    def slot_size(cls, width: float, n: int) -> float:
+        """점 지름. 아래 득실 막대(FormBars)가 같은 칸에 서도록 같이 쓴다(143 조각 ① 리뷰 [중])."""
+        return max(cls.MIN_D, min(cls.D, width / max(n, 1) - GAP - 2))
+
+    @classmethod
+    def slot_left(cls, width: float, n: int, i: int) -> float:
+        return i * (cls.slot_size(width, n) + GAP + 2) + 1
 
     def paintEvent(self, event) -> None:
         p = QPainter(self)
@@ -1535,15 +1543,15 @@ class ResultDots(_Chart):
         if not self._items:
             self._empty(p)
             return
+        n = len(self._items)
         d = self.dot_size()
         f = _small_font(self.font(), SMALL_PT if d >= 22 else SMALL_PT - 1, bold=True)
         p.setFont(f)
-        step = d + GAP + 2
         y = (self.height() - d) / 2
         for i, (res, tip) in enumerate(self._items):
             col = (T.CHART_UP if "승" in res else T.LOSE_FILL if "패" in res   # 95 — 게임: 패 진회색 · 무 연회색
                    else T.DRAW_FILL)
-            rect = QRectF(i * step + 1, y, d, d)
+            rect = QRectF(self.slot_left(self.width(), n, i), y, d, d)
             p.setPen(QPen(QColor(T.PANEL), RING_W))
             p.setBrush(QColor(col))
             p.drawEllipse(rect)
@@ -1554,7 +1562,9 @@ class ResultDots(_Chart):
 
 class FormBars(_Chart):
     """최근 경기 득실 막대(143 4) — 오래된 것 → 최신. 가운데 선 위로 득점, 아래로 실점, 작은 점은 그 판 xG.
-    눈금은 판들의 득실·xG 중 가장 큰 값(최소 MIN_SCALE)이라 막대끼리 견줄 수 있다. 점이 없으면(상세 없음) 막대만."""
+    눈금은 판들의 득실·xG 중 가장 큰 값(최소 MIN_SCALE)이라 막대끼리 견줄 수 있다. 점이 없으면(상세 없음) 막대만.
+    칸은 바로 위 결과 점(ResultDots)과 같은 자리다. 같은 판을 같은 개수로 받고 득실이 None 인 판(기록이 끊긴 판)은
+    빈 칸으로 둔다(143 조각 ① 리뷰 [중])."""
 
     H = 84
     BAR_W = 14
@@ -1563,16 +1573,18 @@ class FormBars(_Chart):
 
     def __init__(self):
         super().__init__(min_h=self.H)
-        self._items: list[tuple[int, int, float | None, float | None, str]] = []
+        self._items: list[tuple[int | None, int | None, float | None, float | None, str]] = []
         self.marks: list[tuple[QRectF, QRectF, QPointF | None, QPointF | None]] = []   # 테스트가 읽는다(득점 막대 · 실점 막대 · xG 점 둘)
 
-    def set_data(self, items: list[tuple[int, int, float | None, float | None, str]]) -> None:
-        """items: (득점, 실점, 내 xG | None, 상대 xG | None, 툴팁 글)."""
+    def set_data(self, items: list[tuple[int | None, int | None, float | None, float | None, str]]) -> None:
+        """items: (득점 | None, 실점 | None, 내 xG | None, 상대 xG | None, 툴팁 글). 득실 None = 빈 칸."""
         self._items = list(items)
+        self.setMinimumWidth(max(len(self._items), 1) * (ResultDots.MIN_D + GAP + 2))
+        self.updateGeometry()
         self.update()
 
     def sizeHint(self) -> QSize:
-        return QSize(max(len(self._items), 1) * (self.BAR_W + 2 * GAP + 4), self.H)
+        return QSize(max(len(self._items), 1) * (ResultDots.D + GAP + 2), self.H)
 
     def scale(self) -> float:
         vals = [v for gf, ga, xf, xa, _ in self._items for v in (gf, ga, xf, xa) if v is not None]
@@ -1587,17 +1599,18 @@ class FormBars(_Chart):
             self._empty(p)
             return
         n = len(self._items)
-        col_w = self.width() / n
-        bw = min(float(self.BAR_W), col_w - 2 * GAP)
+        d = ResultDots.slot_size(self.width(), n)
+        bw = min(float(self.BAR_W), d)
         mid = self.height() / 2
         half = mid - self.XG_R - 1
         sc = self.scale()
         p.setPen(QPen(QColor(T.CHART_AXIS), 1))
         p.drawLine(QPointF(0, mid), QPointF(self.width(), mid))
         for i, (gf, ga, xf, xa, tip) in enumerate(self._items):
-            cx = (i + 0.5) * col_w
-            up = QRectF(cx - bw / 2, mid - half * gf / sc, bw, half * gf / sc)
-            down = QRectF(cx - bw / 2, mid + 1, bw, half * ga / sc)
+            left = ResultDots.slot_left(self.width(), n, i)
+            cx = left + d / 2
+            up = QRectF(cx - bw / 2, mid - half * (gf or 0) / sc, bw, half * (gf or 0) / sc)
+            down = QRectF(cx - bw / 2, mid + 1, bw, half * (ga or 0) / sc)
             p.setPen(Qt.PenStyle.NoPen)
             for rect, color in ((up, T.CHART_UP), (down, T.CHART_DOWN)):
                 if rect.height() > 0:
@@ -1614,7 +1627,7 @@ class FormBars(_Chart):
                 p.drawEllipse(c, self.XG_R, self.XG_R)
                 dots.append(c)
             self.marks.append((up, down, dots[0], dots[1]))
-            self._hits.append((QRectF(i * col_w, 0, col_w, self.height()), tip))
+            self._hits.append((QRectF(left - GAP, 0, d + 2 * GAP, self.height()), tip))
 
 
 class HBarList(_Chart):

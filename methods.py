@@ -9,6 +9,7 @@ import analysis
 import config
 import enhance
 import glossary
+import habits
 import models
 import xg_grid
 
@@ -195,6 +196,30 @@ def sections(names: dict | None = None) -> list[tuple[str, str]]:
 ({" · ".join(f"{lo + 1:,}~{hi:,}위" for lo, hi in zip((0, *config.OWNER_DIST_STRATA[:-1]), config.OWNER_DIST_STRATA))})이고,
 내 순위가 속한 층의 표본 평균이 "내 층 평균" 입니다. 내 순위를 모르거나 {config.OWNER_DIST_STRATA[-1]:,}위 밖이면 이 열을 빼고 전체 백분위만 보여 줍니다.
 양 끝은 칩과 같은 규칙(백분위 {config.OWNER_DIST_CHIP_P}% 이내)입니다.</li>
+</ul>"""),
+        ("주별 성적 · 그림 표시", f"""
+<p>[흐름 › 시즌 돌아보기] 의 주별 성적, 대시보드의 최근 경기 득실, 표 안의 작은 그림이 무엇을 기준으로 그려지는지입니다.</p>
+{glossary.head_html("week_cards")}
+<ul>
+<li><b>주 나누기</b>: 시즌이 열린 날 아침 {config.SEASON_CUTOFF_H}시부터 {config.WEEK_DAYS}일씩 자릅니다. 마지막 주와 진행 중인 주는 {config.WEEK_DAYS}일보다 짧아서
+칸 머리에 날수를 적습니다. 저장이 시즌 중간부터 시작했으면 앞 주는 빈 칸으로 남깁니다.</li>
+<li><b>바탕색</b>: 승률 {", ".join(f"{e:g}%" for e in config.WEEK_BAND_EDGES)}를 경계로 다섯 단계입니다. 경계값은 위 단계에 듭니다.
+{"승률은 무승부도 분모에 넣은 승 ÷ 전체라, 비긴 판이 있으면 승과 패가 같아도 50%보다 낮습니다." if config.WIN_RATE_DRAWS_IN else ""}</li>
+<li><b>흐린 칸</b>: 승률을 볼 판이 {config.WEEK_MIN_GAMES}판보다 적은 주는 흐리게 그리고, 가장 좋았던 주와 가장 힘들었던 주를 고를 때 뺍니다.</li>
+</ul>
+{glossary.head_html("form_bars")}
+<ul>
+<li><b>고르는 판</b>: 바로 위 결과 점과 같은 최근 {config.DASH_RECENT_N}판이고, 칸도 같은 자리에 섭니다. 기록이 끊긴 판(몰수나 오류로 끝난 판)은 막대 없이 빈 칸으로 둡니다.</li>
+<li><b>눈금</b>: 그 판들의 득점, 실점, 기대득점 가운데 가장 큰 값이 끝입니다. 판끼리 막대 길이를 그대로 견줄 수 있습니다.</li>
+</ul>
+<ul>
+<li><b>평점 꺾은선 색</b>: [선수 지표] 평점 칸의 최근 평점을 앞 절반과 뒤 절반으로 나눠, 뒤 절반 평균이 {config.SPARK_TREND_GAP:g} 이상 높으면 초록,
+{config.SPARK_TREND_GAP:g} 이상 낮으면 빨강입니다. 점이 {config.SPARK_TREND_MIN_N}개보다 적으면 색을 칠하지 않습니다. 한 판 평점은 크게 흔들려서 처음과 끝만 견주면 거의 모든 줄에 색이 붙었습니다.</li>
+<li><b>선수 상위 3명</b>: 출전이 {analysis.MIN_PLAYER_GAMES}경기 이상인 선수만 셉니다. 골, 도움, 공격 포인트는 GK 를 빼고, 0이면 넣지 않습니다.
+값이 같으면 출전이 많은 선수가 앞입니다. 평점은 경기당 평균이라 [합계 | 경기당] 을 바꿔도 그대로입니다.</li>
+<li><b>분포 대비 칸 막대</b>: 백분위를 20 단위 다섯 칸으로 채웁니다. 색은 {", ".join(habits.METRICS[k].label for k in habits.DIST_COLOR_KEYS)} 셋이
+양 끝에 있을 때만 칠합니다. 이 셋은 높을수록 좋다고 볼 수 있지만, 슛 수나 점유율은 많다고 좋은 것이 아니라서 끝에 있어도 색을 칠하지 않습니다.</li>
+<li><b>같은 OVR 구간 막대</b>: 가운데 점선은 구간 평균 점수들의 평균이고, 줄마다 있는 세로 눈금이 내 점수입니다. 눈금이 막대 폭 밖이면 끝에 붙입니다.</li>
 </ul>"""),
         ("저장된 전술", f"""
 <p>[랭커 픽 › 비슷한 랭커] 와 [구단주 비교] 의 전술 창은 랭킹 1만 위 안의 구단주가 게임에 저장해 둔 전술을 넥슨 홈페이지(스쿼드메이커)에서 읽어 보여 줍니다.

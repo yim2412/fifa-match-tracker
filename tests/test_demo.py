@@ -177,6 +177,25 @@ def test_window_opens_demo_account_without_requests():
     assert SENT == [], SENT
 
 
+def test_143_pictures_draw_from_demo_data():
+    """143 — 둘러보기 자료로 새 그림이 그려진다(득실 막대 · 주별 카드 · 상위 3명 · 전후 카드) · 분포 대비는 빈 상태 글만(분포가 없다)."""
+    shell, win = _SHELL_WIN
+    win._render_dashboard()
+    d = win.dashboard
+    assert d.form_bars._items and len(d.form_bars._items) == len(d.dots._items), (len(d.form_bars._items), len(d.dots._items))
+    win._render_players(win._slice()[1])
+    assert win.player_tops["평점"], "둘러보기 자료로 평점 상위 카드가 비었다"
+    win._render_review()
+    assert win.review_weeks.cells and not win.gb_review_weeks.isHidden(), "둘러보기 자료로 주별 카드가 비었다"
+    assert any(c.band is not None for c in win.review_weeks.cells)
+    win._render_arrivals()
+    rep = win.arrival_report
+    assert win.arrival_card.isHidden() == (not rep.arrivals), (len(rep.arrivals), win.arrival_card.isHidden())
+    win._render_distcmp()
+    assert win.tbl_distcmp.rowCount() == 0 and win.lb_distcmp_summary.text(), "분포가 없는데 칸 막대 표가 찼다"
+    assert SENT == [], SENT
+
+
 def test_search_toggles_and_check_make_no_requests():
     shell, win = _SHELL_WIN
     win._api_search(demodata.NICK)

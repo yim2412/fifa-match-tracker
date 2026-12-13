@@ -100,6 +100,7 @@ from widgets import (
     Segmented, SortableItem, StatCard, StepBar, VersionCard, VScrollArea, WdlBar, WrapBar, ZoomBar, delta_item, sample_note, short_bp, price_bp, SpecCell, SpecupGrid,
     ROW_ROLE, CardListView, GoalTimeline, MatchCard, MatchCardList, Tag, VersusBar,
     RATE_SORTS, RateRow, RateRowList, ShotTypeRows, sort_rate_rows, MeterBar, ScorerList, ScorerRow, delta_color, BoldColumnDelegate, SPARK_ROLE, SparkDelegate,
+    PIP_ROLE, PipDelegate, WeekStrip, BeforeAfterCard, ROW_KEY_ROLE, TopPlayersCard,
     sample_text, tag_qss, wdl_text, wdl_rate_bar, win_rate_note, key_number_html, win_rate_text, formation_key, formation_pixmap,
     ChoiceChips, MetricCell, MetricRow, MetricRowList, chip_toggle, AvgBar, AvgBarList, pct_text, pill_radius, EmptyState,
     set_grade_holo, GradeBadge, BASIS_FETCHED, BASIS_NEXON, FindBar, basis_text, stamp, install_keyboard_aid,
@@ -6217,8 +6218,9 @@ class MainWindow(QMainWindow):
         sv.addWidget(self.lb_squad_cmp)
         self.lb_squad_cells = self._title_label()
         sv.addWidget(self.lb_squad_cells)
-        self.tbl_squad_cells = self._make_table(["스쿼드 OVR", "사람 수", "평균 점수"])
-        sv.addWidget(self.tbl_squad_cells)
+        # 143 7 — 구간 표 대신 막대 목록(기준선 = 구간 평균들의 평균 · 세로 눈금 = 내 점수 · 내 구간 줄 강조)
+        self.squad_cell_bars = AvgBarList()
+        sv.addWidget(self.squad_cell_bars)
         self.gb_squad_cmp.setVisible(False)
         self.squad_cmp_shown: list[str] = []   # 테스트가 읽는다
         v.addWidget(self.gb_squad_cmp)
@@ -7327,6 +7329,9 @@ class MainWindow(QMainWindow):
         v.addWidget(self.lb_distcmp_summary)
         self.tbl_distcmp = self._make_table(self.DISTCMP_COLUMNS)
         cols = self.DISTCMP_COLUMNS
+        # 143 2 — 백분위 칸 글자 왼쪽에 5칸 막대(값은 칸의 PIP_ROLE · 색은 core.dist_tone)
+        self._pip = PipDelegate(self.tbl_distcmp)
+        self.tbl_distcmp.setItemDelegateForColumn(cols.index("백분위"), self._pip)
         bands, lo = [], 1
         for top in config.OWNER_DIST_STRATA:
             bands.append(f"{lo:,}~{top:,}")
@@ -7383,6 +7388,12 @@ class MainWindow(QMainWindow):
                          ("—", -1.0) if r.pct is None else (f"{r.pct:.0f}", r.pct),
                          self.DISTCMP_SIDE[r.side] if r.pct is not None else "분포 부족"])
         self._fill(tbl, rows, enable_sort=False)
+        pct_col = self.DISTCMP_COLUMNS.index("백분위")
+        for i, r in enumerate(table.rows):   # 정렬을 안 켠 표라 채운 순서 = table.rows 순서
+            it = tbl.item(i, pct_col)
+            if it is not None:
+                it.setData(PIP_ROLE, (r.pct, core.dist_tone(r.key, r.side)) if r.pct is not None else None)
+        self._fit_columns_to_content(tbl, extra={pct_col: self._pip.extra_width(tbl, pct_col)})
         tbl.setColumnHidden(layer, stratum is None)
         head = (f"상위 {top:,}위 구단주 {table.n_owners:,}명(기준일 {table.ended_at[:10]})의 분포 안에서 "
                 f"내 최근 {basis.my.games:,}판의 위치입니다.")
@@ -7887,6 +7898,11 @@ class MainWindow(QMainWindow):
         v.addWidget(gb)
         self.lb_review_partial = self._note_label()
         v.addWidget(self.lb_review_partial)
+        self.gb_review_weeks = QGroupBox("주별 성적")   # 143 1 — 카드 열둘 위
+        self.gb_review_weeks.setToolTip(glossary.tip("week_cards"))
+        self.review_weeks = WeekStrip()
+        QVBoxLayout(self.gb_review_weeks).addWidget(self.review_weeks)
+        v.addWidget(self.gb_review_weeks)
         grid = QGridLayout()
         grid.setSpacing(8)
         self.review_cards: dict[str, StatCard] = {}
@@ -7982,6 +7998,7 @@ class MainWindow(QMainWindow):
             w.setVisible(not empty_text)
         for c in self.review_cards.values():
             c.setVisible(not empty_text)
+        self.gb_review_weeks.setVisible(not empty_text)
         if empty_text:
             for lb in (self.lb_review_pace_note, self.lb_review_partial):
                 self._set_status(lb, "")
@@ -7996,6 +8013,7 @@ class MainWindow(QMainWindow):
         review = core.season_review(self._matches_all, self._details_all, self._ouid, ctx, elo_rows, span,
                                     finals=self._predict_finals(), ach_times=[a.when for a in self._records()])
         self.review_pace, self.review_data = pace, review
+        self.review_weeks.set_data(core.week_cards(self._matches_all, span, now))
         self._render_review_pace(pace)
         self._render_review_cards(review)
 
@@ -8801,12 +8819,20 @@ class MainWindow(QMainWindow):
         v.addLayout(top)
         self.lb_arrivals_note = self._note_label()
         v.addWidget(self.lb_arrivals_note)
+        self.arrival_card = BeforeAfterCard()   # 143 3 — 고른 줄(안 골랐으면 맨 위 줄)
+        self.arrival_card.diff.setToolTip(self.ARRIVAL_DIFF_TIP.format(z=config.ARRIVAL_Z))
+        self.arrival_card.hide()
+        v.addWidget(self.arrival_card)
         self.tbl_arrivals = self._make_table(self.ARRIVAL_COLUMNS, icons={1: "season", 3: "season"})
         v.addWidget(self.tbl_arrivals, 1)
         self.tbl_moves = self._make_table(self.MOVE_COLUMNS, icons={1: "season"})
         v.addWidget(self.tbl_moves, 1)
         self.tbl_formations = self._make_table(self.FORMATION_COLUMNS)
         v.addWidget(self.tbl_formations, 1)
+        for tbl in (self.tbl_arrivals, self.tbl_moves, self.tbl_formations):
+            tbl.itemSelectionChanged.connect(self._render_arrival_card)
+        self._arrivals_cache = None
+        self._fmchange_cache = None
         self._on_arrival_view(0)
         tips = {"득실 차이": self.ARRIVAL_DIFF_TIP.format(z=config.ARRIVAL_Z),
                 "같이 바뀜": self.ARRIVAL_TOGETHER_TIP.format(n=config.ARRIVAL_SQUAD_SWAP)}
@@ -8817,8 +8843,6 @@ class MainWindow(QMainWindow):
         self.tbl_formations.horizontalHeaderItem(fcols.index("득실 차이")).setToolTip(tips["득실 차이"])
         self.tbl_formations.horizontalHeaderItem(fcols.index("같이 바뀜")).setToolTip(
             self.FORMATION_TOGETHER_TIP.format(n=config.ARRIVAL_RECENT))
-        self._arrivals_cache = None
-        self._fmchange_cache = None
         return w
 
     def _on_arrival_view(self, i: int) -> None:
@@ -8826,6 +8850,49 @@ class MainWindow(QMainWindow):
         self.tbl_moves.setVisible(i == 1)
         self.tbl_formations.setVisible(i == 2)
         self._show_arrival_note()
+        self._render_arrival_card()
+
+    def _arrival_view_rows(self) -> tuple:
+        """보이는 칩의 (표, 재료 줄 목록) — 재료는 그린 때의 것(캐시)."""
+        view = self.seg_arrivals.current()
+        if view == 2:
+            frep = self._fmchange_cache[1] if self._fmchange_cache else None
+            return self.tbl_formations, (frep.rows if frep is not None else [])
+        rep = self._arrivals_cache[1] if self._arrivals_cache else None
+        if rep is None:
+            return (self.tbl_moves if view == 1 else self.tbl_arrivals), []
+        return (self.tbl_moves, rep.moves) if view == 1 else (self.tbl_arrivals, rep.arrivals)
+
+    def _render_arrival_card(self) -> None:
+        """143 3 — 고른 줄(안 골랐으면 화면 맨 위 줄)의 앞뒤. 줄은 화면 줄 번호가 아니라 첫 칸의 열쇠로 찾는다(정렬을 켠 표 · 1회차 [상] 4)."""
+        tbl, rows = self._arrival_view_rows()
+        cur = tbl.currentRow()
+        item = tbl.item(cur if cur >= 0 else 0, 0) if tbl.rowCount() else None
+        key = item.data(ROW_KEY_ROLE) if item is not None else None
+        if key is None or not 0 <= key < len(rows):
+            self.arrival_card.hide()
+            return
+        r = rows[key]
+        b, a = r.before, r.after
+        rate = lambda w: win_rate_text(w.win, w.draw, w.lose, w.mixed, short=True)   # noqa: E731
+        gd = lambda w: (w.gf - w.ga) / w.games   # noqa: E731
+        name = lambda sp: self._names.get(sp, str(sp))   # noqa: E731
+        pos = lambda p: self._positions.get(p, str(p))   # noqa: E731
+        view = self.seg_arrivals.current()
+        if view == 0:
+            title = f"{name(r.sp_id)} · {pos(r.pos)} · {r.at:%y-%m-%d} 첫 선발"
+            if r.prev_sp is not None:
+                title += f" · 앞 선수 {name(r.prev_sp)}"
+        elif view == 1:
+            title = f"{name(r.sp_id)} · {pos(r.from_pos)} → {pos(r.to_pos)} · {r.at:%y-%m-%d}"
+        else:
+            title = f"{r.from_form} → {r.to_form} · {r.at:%y-%m-%d}"
+        big = f"승률 {a.win_rate - b.win_rate:+.1f}%p" if b.rated and a.rated else "—"
+        diff = self.ARRIVAL_DIFF_OUT if r.outside else self.ARRIVAL_DIFF_IN
+        self.arrival_card.set_row(title, big, [("판 수", f"{b.games:,} → {a.games:,}"), ("승률", f"{rate(b)} → {rate(a)}"),
+                                               ("경기당 득실", f"{gd(b):+.2f} → {gd(a):+.2f}")],
+                                  f"득실 차이는 {diff}입니다.", r.outside)
+        self.arrival_card.show()
 
     def _show_arrival_note(self) -> None:
         """빈 이유는 보이는 칩 기준 — 이동만 없을 때 그 칩이 이유 없이 비지 않게."""
@@ -8884,18 +8951,30 @@ class MainWindow(QMainWindow):
         together_col = self.ARRIVAL_COLUMNS.index("같이 바뀜")
         for i, r in enumerate(rep.arrivals):
             self.tbl_arrivals.item(i, together_col).setToolTip(f"앞뒤 기간 양끝의 선발을 견주면 다른 선수 {r.window_changed}명")
+        self._arrival_keys(self.tbl_arrivals)
         self.tbl_arrivals.setSortingEnabled(True)
         rows = [[(f"{r.at:%y-%m-%d}", r.at.timestamp()), name(r.sp_id), f"{pos(r.from_pos)} → {pos(r.to_pos)}",
                  *self._arrival_cells(r), (f"{r.together}명", r.together), diff(r)] for r in rep.moves]
         self._fill(self.tbl_moves, rows, enable_sort=False)
         self._arrival_diff(self.tbl_moves, rep.moves, self.MOVE_COLUMNS.index("득실 차이"))
+        self._arrival_keys(self.tbl_moves)
         self.tbl_moves.setSortingEnabled(True)
         frows = self.formation_report.rows
         rows = [[(f"{r.at:%y-%m-%d}", r.at.timestamp()), f"{r.from_form} → {r.to_form}", *self._arrival_cells(r),
                  (f"{r.together}명", r.together), diff(r)] for r in frows]
         self._fill(self.tbl_formations, rows, enable_sort=False)
         self._arrival_diff(self.tbl_formations, frows, self.FORMATION_COLUMNS.index("득실 차이"))
+        self._arrival_keys(self.tbl_formations)
         self.tbl_formations.setSortingEnabled(True)
+        self._render_arrival_card()
+
+    @staticmethod
+    def _arrival_keys(tbl) -> None:
+        """정렬을 켜기 전(채운 순서 = 재료 순서) 첫 칸에 재료 줄 번호를 싣는다 — 정렬해도 칸을 따라간다(143 3 · 2회차 ④)."""
+        for i in range(tbl.rowCount()):
+            it = tbl.item(i, 0)
+            if it is not None:
+                it.setData(ROW_KEY_ROLE, i)
 
     # ── 선발 11장 시세 변화(68 C5) — [가계부] 아래 절 ──
     VALUE_CHANGE_TIP = ("고른 두 날의 선발 11장(그날 마지막 경기) 시세를 견줍니다. 넥슨 구단가치와 다릅니다. 구단가치는 보유 카드 전체, "
@@ -13287,7 +13366,21 @@ class MainWindow(QMainWindow):
         chips = QHBoxLayout()
         chips.addWidget(self.seg_player_group)
         chips.addStretch(1)
+        # 143 5 — 상위 3명 카드의 [합계 | 경기당](카드에만 · U6)
+        self.seg_player_tops = Segmented(list(self.PLAYER_TOP_VIEWS))
+        self.seg_player_tops.setToolTip("위 카드 넷의 값을 합계와 경기당 중에서 고릅니다. 평점은 늘 경기당 평균입니다.")
+        self.seg_player_tops.changed.connect(self._on_player_tops_view)
+        chips.addWidget(self.seg_player_tops)
         v.addLayout(chips)
+        cards = QHBoxLayout()
+        cards.setSpacing(8)
+        self.player_top_cards: dict[str, TopPlayersCard] = {}
+        for title, _attr in self.PLAYER_TOP_METRICS:
+            card = TopPlayersCard(title)
+            cards.addWidget(card, 1)
+            self.player_top_cards[title] = card
+        v.addLayout(cards)
+        self._player_top_src: tuple = ([], [])   # (선수, 출전 충분) — 표를 그릴 때 담아 칩을 바꿔도 다시 세지 않는다
         self.tbl_players = self._make_table(self.PLAYER_COLUMNS, icons={1: "season"})
         self.tbl_players.setItemDelegateForColumn(4, BoldColumnDelegate(self.tbl_players))   # 승률 굵게(65 M9 · E7)
         # 88 Q1 — 평점 칸 글자 왼쪽에 최근 평점 꺾은선(새 열 아님 · 값은 칸의 SPARK_ROLE)
@@ -17721,25 +17814,21 @@ class MainWindow(QMainWindow):
         self.squad_cmp_shown = lines
         self.gb_squad_cmp.setVisible(bool(lines))
         if not lines:
-            self._fill(self.tbl_squad_cells, [])
+            self.squad_cell_bars.set_rows([])
             return
         self.lb_squad_cmp.setText("<br>".join(lines))
         cells = res.cells if res is not None and res.state in (squadcmp.OK, squadcmp.FEW) else []
         self.lb_squad_cells.setText(f"OVR 구간별 평균 점수 · 1만 위 문턱 {res.cut:,.0f}점" if cells and res.cut is not None
                                     else "OVR 구간별 평균 점수")
         self.lb_squad_cells.setVisible(bool(cells))
-        self.tbl_squad_cells.setVisible(bool(cells))
-        self._fill(self.tbl_squad_cells, [[(f"{c.ovr}" + (" (나)" if c.mine else ""), c.ovr), (f"{c.n:,}", c.n),
-                                           (f"{c.mean:,.0f}", c.mean)] for c in cells], enable_sort=False)
-        bold = QFont(self.tbl_squad_cells.font())
-        bold.setBold(True)
-        for r, c in enumerate(cells):
-            if c.mine:
-                for col in range(self.tbl_squad_cells.columnCount()):
-                    item = self.tbl_squad_cells.item(r, col)
-                    if item is not None:
-                        item.setFont(bold)
-        self.tbl_squad_cells.setSortingEnabled(True)
+        self.squad_cell_bars.setVisible(bool(cells))
+        me = res.my_elo if cells else None
+        mark_tip = f" 세로 눈금은 내 점수 {me:,.0f}점입니다." if me is not None else ""
+        self.squad_cell_bars.set_rows([
+            AvgBar(f"OVR {c.ovr}" + (" (나)" if c.mine else ""), c.mean, f"{c.mean:,.0f}점", f"{c.n:,}명", key=c.ovr,
+                   mark=me, strong=c.mine,
+                   tip=f"스쿼드 OVR {c.ovr} 구간 {c.n:,}명의 평균 점수는 {c.mean:,.0f}점입니다." + mark_tip)
+            for c in sorted(cells, key=lambda c: c.ovr)])
 
     def _on_elo_cmp_changed(self) -> None:
         """[이번 시즌 | 지난 시즌과 견주기] — 견주기는 가로축이 날짜가 아니라 경과 일수라 확대 막대를 숨긴다."""
@@ -18348,6 +18437,8 @@ class MainWindow(QMainWindow):
             pos_name=lambda p: self._positions.get(p, str(p)))
         few = core.MIN_PLAYER_GAMES
         enough = [p.games >= few for p in players]
+        self._player_top_src = (players, enough)
+        self._render_player_tops()
         extras = self._card_extras({p.sp_id for p in players})
         rows = []
         for p, ok in zip(players, enough):
@@ -18439,6 +18530,46 @@ class MainWindow(QMainWindow):
                 name_item.setData(Qt.ItemDataRole.UserRole, p.sp_id)
         self.tbl_players.sortByColumn(5, Qt.SortOrder.DescendingOrder)
         self.tbl_players.setSortingEnabled(True)
+
+    # 143 5 — 선수 지표 상위 3명 카드
+    PLAYER_TOP_VIEWS = ("합계", "경기당")
+    PLAYER_TOP_METRICS = (("평점", "rating"), ("골", "goal"), ("도움", "assist"), ("공격 포인트", "attack_point"))
+
+    @staticmethod
+    def top_players(players: list, enough: list[bool], attr: str, per_game: bool, n: int = TopPlayersCard.N) -> list[tuple[int, float]]:
+        """한 지표의 (선수 번호, 값) 1~n위. 출전이 MIN_PLAYER_GAMES 미만이면 뺀다 · 골·도움·공격 포인트는 GK 를 뺀다(표의 최고·최저와
+        같은 규칙) · 값이 0 이하면 뺀다 · 평점은 이미 경기당이라 per_game 을 안 본다 · 같은 값이면 출전이 많은 쪽, 그다음 이름."""
+        cand = []
+        for i, (p, ok) in enumerate(zip(players, enough)):
+            if not ok or (attr != "rating" and core.position_line(p.pos_code) == "GK"):
+                continue
+            v = float(getattr(p, attr))
+            if attr != "rating" and per_game:
+                v /= p.games
+            if v > 0:
+                cand.append((i, v))
+        cand.sort(key=lambda t: (-t[1], -players[t[0]].games, players[t[0]].name))
+        return cand[:n]
+
+    def _on_player_tops_view(self, _i: int) -> None:
+        self._render_player_tops()
+
+    def _render_player_tops(self) -> None:
+        players, enough = self._player_top_src
+        per_game = self.seg_player_tops.current() == 1
+        self.player_tops = {}   # 테스트가 읽는다 — 지표 이름 → [(sp_id, 값)]
+        for title, attr in self.PLAYER_TOP_METRICS:
+            picks = self.top_players(players, enough, attr, per_game)
+            self.player_tops[title] = [(players[i].sp_id, v) for i, v in picks]
+            rows = []
+            for i, v in picks:
+                p = players[i]
+                text = f"{v:.2f}" if attr == "rating" or per_game else f"{int(v):,}"
+                total = getattr(p, attr)
+                tip = (f"{p.name} · {p.position} · {p.games:,}경기 출전" +
+                       ("" if attr == "rating" else f" · 합계 {total:,} · 경기당 {total / p.games:.2f}"))
+                rows.append((p.name, text, tip))
+            self.player_top_cards[title].set_rows(rows)
 
     @staticmethod
     def _g8_floor(p, i: int) -> int:

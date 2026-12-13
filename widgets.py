@@ -2348,6 +2348,245 @@ def wdl_html(w: int, d: int, l: int) -> str:
             f" · <span style='color:{T.LOSE}'>{l:,}패{pct(l, pl)}</span>")
 
 
+def week_band_labels() -> list[str]:
+    """주별 카드 5단계 범례 글(143 1) — 경계는 config.WEEK_BAND_EDGES 에서(경계값은 위 단계)."""
+    e = [f"{x:g}" for x in config.WEEK_BAND_EDGES]
+    return [f"{e[0]}% 미만"] + [f"{a}~{b}%" for a, b in zip(e, e[1:])] + [f"{e[-1]}% 이상"]
+
+
+class WeekCell(QFrame):
+    """주별 카드 한 칸(143 1) — 주차 · 날짜 · 큰 승률 · 승무패 띠 · 득실과 판 수. 바탕은 승률 5단계 색(theme.WEEK_BANDS),
+    표본이 모자라면 바탕을 흐리고 승률 글자도 흐린다(색만으로 구분하지 않게 말풍선에 표본 글)."""
+
+    def __init__(self):
+        super().__init__()
+        v = QVBoxLayout(self)
+        v.setContentsMargins(12, 8, 12, 8)
+        v.setSpacing(4)
+        self.cap = QLabel()
+        self.date = QLabel()
+        self.value = QLabel("—")
+        self.strip = _WdlStrip(self)
+        self.wdl = QLabel()
+        self.goals = QLabel()
+        for lb, px, bold in ((self.cap, T.PX_S, True), (self.date, T.PX_XS, False), (self.wdl, T.PX_XS, False),
+                             (self.goals, T.PX_XS, False)):
+            f = QFont()
+            f.setPixelSize(px)
+            f.setBold(bold)
+            lb.setFont(f)
+        f = QFont()
+        f.setPointSize(T.PT_XL)
+        f.setBold(True)
+        self.value.setFont(f)
+        for x in (self.cap, self.date, self.value, self.strip, self.wdl, self.goals):
+            v.addWidget(x)
+        self.fill = T.PANEL_2      # 테스트가 읽는다 — 칠한 바탕
+        self.band: int | None = None
+        self.weak = True
+
+    def set_week(self, c, mixed: bool) -> None:
+        self.band, self.weak = c.band, c.weak
+        # 흐림·빈 주는 카드 바탕(PANEL) 쪽으로 — 가운데 단계가 PANEL_2 라 그쪽으로 섞으면 흐려도 그대로다
+        base = T.WEEK_BANDS[c.band] if c.band is not None else T.PANEL
+        self.fill = T.blend(T.PANEL, base, T.WEAK_MIX) if c.weak and c.band is not None else base
+        self.setStyleSheet(f"WeekCell {{ background: {self.fill}; border: 1px solid {T.CARD_BORDER};"
+                           f" border-radius: {T.RADIUS_CTRL}px; }} QLabel {{ border: none; background: transparent; }}")
+        days = (c.end - c.start).days + (1 if (c.end - c.start).seconds else 0)
+        self.cap.setText(f"{c.index + 1}주차" + ("" if c.full else f" · {days}일"))
+        # 끝 날짜는 적지 않는다 — 경계가 아침 8시라 끝 날이 다음 칸 시작 날과 같다(정확한 시각은 말풍선)
+        self.date.setText(f"{c.start.month}월 {c.start.day}일부터")
+        self.value.setText(win_rate_text(c.win, c.draw, c.lose, mixed, short=True) if c.games else "—")
+        dim = f"color: {T.TEXT_DIM};"
+        self.value.setStyleSheet(dim if c.weak or not c.games else f"color: {T.TEXT};")
+        for lb in (self.date, self.wdl, self.goals, self.cap):
+            lb.setStyleSheet(dim if lb is not self.cap else f"color: {T.TEXT};")
+        self.strip.counts = (c.win, c.draw, c.lose)
+        self.strip.weak = c.weak
+        self.strip.update()
+        self.wdl.setText(wdl_text(c.win, c.draw, c.lose) if c.games else "경기 없음")
+        self.goals.setText(f"득실 {c.gf:,}:{c.ga:,} · {c.games:,}판" if c.games else "")
+        tip = [f"{c.start.month}월 {c.start.day}일 {c.start.hour}시부터 {c.end.month}월 {c.end.day}일 {c.end.hour}시 전까지"]
+        if c.games:
+            tip.append(f"{wdl_text(c.win, c.draw, c.lose)} · 득실 {c.gf:,}:{c.ga:,}")
+            n = core.rated(c.win, c.draw, c.lose, mixed)
+            if c.weak:
+                tip.append(sample_note(n, config.WEEK_MIN_GAMES, mixed))
+            tip.append(win_rate_note(mixed))
+        self.setToolTip("\n".join(tip))
+
+
+class WeekStrip(QWidget):
+    """[흐름 › 시즌 돌아보기] 주별 카드(143 1) — 한 줄에 COLS 칸 · 아래 범례와 가장 좋았던·힘들었던 주 한 줄.
+    재료는 core.week_cards 의 WeekReview 그대로(계산은 여기서 안 한다)."""
+
+    COLS = 5   # 70일 시즌 10칸이 두 줄 — 1280 창에서 칸마다 날짜 한 줄이 안 잘리는 폭
+
+    def __init__(self):
+        super().__init__()
+        v = QVBoxLayout(self)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(8)
+        self.grid = QGridLayout()
+        self.grid.setSpacing(8)
+        for c in range(self.COLS):
+            self.grid.setColumnStretch(c, 1)
+        v.addLayout(self.grid)
+        legend = QHBoxLayout()
+        legend.setSpacing(4)
+        self.legend: list[QLabel] = []
+        for band, text in enumerate(week_band_labels()):
+            sw = QLabel()
+            sw.setFixedSize(12, 12)
+            sw.setStyleSheet(f"background: {T.WEEK_BANDS[band]}; border: 1px solid {T.CARD_BORDER}; border-radius: 2px;")
+            lb = QLabel(text)
+            lb.setStyleSheet(f"color: {T.TEXT_DIM};")
+            legend.addWidget(sw)
+            legend.addWidget(lb)
+            legend.addSpacing(8)
+            self.legend.append(lb)
+        legend.addStretch(1)
+        v.addLayout(legend)
+        self.note = QLabel()
+        self.note.setWordWrap(True)
+        v.addWidget(self.note)
+        self.cells: list[WeekCell] = []   # 테스트가 읽는다
+
+    def set_data(self, review) -> None:
+        for cell in self.cells:
+            self.grid.removeWidget(cell)
+            cell.deleteLater()
+        self.cells = []
+        for c in review.weeks:
+            cell = WeekCell()
+            cell.set_week(c, review.mixed)
+            self.grid.addWidget(cell, c.index // self.COLS, c.index % self.COLS)
+            self.cells.append(cell)
+        self.note.setText(self.best_text(review))
+
+    @staticmethod
+    def best_text(review) -> str:
+        by = {c.index: c for c in review.weeks}
+        rate = lambda c: win_rate_text(c.win, c.draw, c.lose, review.mixed, short=True)   # noqa: E731
+        if review.best is None:
+            return f"승률을 볼 판이 {config.WEEK_MIN_GAMES}판 이상인 주가 없어 가장 좋았던 주를 고르지 않았습니다."
+        b = by[review.best]
+        text = f"가장 좋았던 주는 {b.index + 1}주차({rate(b)})"
+        if review.worst is None:
+            return text + "입니다."
+        w = by[review.worst]
+        return text + f"이고 가장 힘들었던 주는 {w.index + 1}주차({rate(w)})입니다."
+
+
+class TopPlayersCard(QFrame):
+    """[선수 지표] 지표 하나의 1~3위 카드(143 5) — 줄마다 순위 · 이름 · 값 · 출전. 1위는 순위 칸을 강조색 알약으로.
+    고르기는 화면(app_main.top_players)이 하고 여기는 그리기만."""
+
+    N = 3
+
+    def __init__(self, title: str):
+        super().__init__()
+        self.setStyleSheet(f"TopPlayersCard {{ background: {T.PANEL}; border: 1px solid {T.CARD_BORDER};"
+                           f" border-radius: {T.RADIUS_CARD}px; }} QLabel {{ border: none; }}")
+        g = QGridLayout(self)
+        g.setContentsMargins(12, 8, 12, 8)
+        g.setHorizontalSpacing(8)
+        g.setVerticalSpacing(4)
+        self.title = QLabel(title)
+        f = QFont()
+        f.setPixelSize(T.PX_S)
+        self.title.setFont(f)
+        self.title.setStyleSheet(f"color: {T.TEXT_DIM};")
+        g.addWidget(self.title, 0, 0, 1, 3)
+        self.rows: list[tuple[QLabel, QLabel, QLabel]] = []   # (순위 · 이름 · 값) — 테스트가 읽는다
+        for i in range(self.N):
+            rank, name, val = QLabel(str(i + 1)), QLabel(), QLabel()
+            rank.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            rank.setFixedWidth(24)
+            if i == 0:
+                rank.setStyleSheet(f"color: {T.ACCENT}; background: {T.ACCENT_SOFT}; border-radius: 8px; font-weight: bold;")
+                for lb in (name, val):
+                    lb.setStyleSheet("font-weight: bold;")
+            else:
+                rank.setStyleSheet(f"color: {T.TEXT_DIM};")
+            name.setMinimumWidth(0)
+            name.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+            val.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            g.addWidget(rank, i + 1, 0)
+            g.addWidget(name, i + 1, 1)
+            g.addWidget(val, i + 1, 2)
+            self.rows.append((rank, name, val))
+        g.setColumnStretch(1, 1)
+
+    def set_rows(self, rows: list[tuple[str, str, str]]) -> None:
+        """rows: (이름, 값 글, 말풍선) 최대 N 개 — 모자란 줄은 비운다."""
+        for i, (rank, name, val) in enumerate(self.rows):
+            has = i < len(rows)
+            for lb in (rank, name, val):
+                lb.setVisible(has or lb is name)
+            name.setText(rows[i][0] if has else ("—" if i == 0 else ""))
+            val.setText(rows[i][1] if has else "")
+            name.setToolTip(rows[i][2] if has else "")
+
+
+ROW_KEY_ROLE = Qt.ItemDataRole.UserRole + 6   # 143 3 — 정렬을 켜는 표에서 화면 줄 번호 대신 재료 줄을 찾는 열쇠(첫 칸에 싣는다)
+
+
+class BeforeAfterCard(QFrame):
+    """[영입 전후 기록] 고른 줄 카드(143 3) — 제목 · 큰 승률 차 · "전 → 후" 칸 셋 · 득실 차이 판정 글.
+    좋음·나쁨 색을 쓰지 않는다(82 "효과라고 부르지 않는다" · U2) — 범위 밖만 굵게."""
+
+    def __init__(self):
+        super().__init__()
+        self.setStyleSheet(f"BeforeAfterCard {{ background: {T.PANEL}; border: 1px solid {T.CARD_BORDER};"
+                           f" border-radius: {T.RADIUS_CARD}px; }} QLabel {{ border: none; }}")
+        h = QHBoxLayout(self)
+        h.setContentsMargins(12, 8, 12, 8)
+        h.setSpacing(16)
+        left = QVBoxLayout()
+        left.setSpacing(4)
+        self.title = QLabel()
+        self.title.setWordWrap(True)
+        f = QFont()
+        f.setPixelSize(T.PX_S)
+        self.title.setFont(f)
+        self.title.setStyleSheet(f"color: {T.TEXT_DIM};")
+        self.big = QLabel("—")
+        f = QFont()
+        f.setPointSize(T.PT_2XL)
+        f.setBold(True)
+        self.big.setFont(f)
+        self.diff = QLabel()
+        for x in (self.title, self.big, self.diff):
+            left.addWidget(x)
+        left.addStretch(1)
+        h.addLayout(left, 2)
+        self.cells: list[tuple[QLabel, QLabel]] = []   # (머리 · 값) — 테스트가 읽는다
+        for _ in range(3):
+            box = QVBoxLayout()
+            box.setSpacing(4)
+            cap, val = QLabel(), QLabel()
+            cap.setStyleSheet(f"color: {T.TEXT_DIM};")
+            f = QFont()
+            f.setPointSize(T.PT_L)
+            f.setBold(True)
+            val.setFont(f)
+            box.addWidget(cap)
+            box.addWidget(val)
+            box.addStretch(1)
+            h.addLayout(box, 1)
+            self.cells.append((cap, val))
+
+    def set_row(self, title: str, big: str, cells: list[tuple[str, str]], diff: str, outside: bool) -> None:
+        self.title.setText(title)
+        self.big.setText(big)
+        for (cap, val), (c, v) in zip(self.cells, cells):
+            cap.setText(c)
+            val.setText(v)
+        self.diff.setText(diff)
+        self.diff.setStyleSheet(f"color: {T.TEXT}; font-weight: bold;" if outside else f"color: {T.TEXT_DIM};")
+
+
 def pill_radius(w: QWidget) -> int:
     """알약 모서리(86 A2) — 제 높이를 재서 고정하고 그 절반. QSS 는 높이 절반을 넘는 모서리를 버리고 각지게 그리므로
     상수로 박으면 칩마다(23·25·27px) 어긋난다. 높이가 고정되니 나중에 글자가 바뀌어도 모서리가 맞는다."""

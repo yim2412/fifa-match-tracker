@@ -28,21 +28,32 @@ from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel,
 
 import config
 import core_api as core
+import glossary
 import theme as T
-from charts import AreaTrendChart, Axis, GroupedBarChart, HBarList, ResultDots, RingGauge
+from charts import AreaTrendChart, Axis, FormBars, GroupedBarChart, HBarList, ResultDots, RingGauge
 from core_api import (MatchSummary, current_streak, longest_streaks, opponent_stats,
                     summarize)
 from widgets import (Collapsible, StatCard, Tag, VersusBar, WdlBar, delta_text, sample_note, sample_text,
                      wdl_text, win_rate_note, win_rate_text)
 
 RECENT_N = 20          # 리포트 '최근' 승률 구간
-DOTS_N = 20            # 최근 결과 점 개수
+DOTS_N = config.DASH_RECENT_N   # 최근 결과 점 개수 · 아래 득실 막대도 같은 수
 TOP_OPPONENTS = 5
 MIN_GAUGE_GAMES = 10   # 승부처 게이지 — 이보다 적은 표본이면 숫자 대신 "—"
 # 점수 해설(P9) 질문 — 재료가 있는 둘만(스쿼드 기대 승률 · 같은 스쿼드 사이 위치는 59)
 NOTE_QUESTIONS = ("점수가 오르는 구간인가?", "가장 깊었던 하락은?")
 SECTION_TAG = {core.SEC_FLOW: "흐름", core.SEC_WIN: "이길 때",
                core.SEC_LOSE: "질 때"}
+
+
+def form_bar_item(b) -> tuple:
+    """득실 막대 한 칸(143 4) — 기록이 끊긴 판은 득실 없이 칸만 둔다(점과 같은 판을 같은 칸에)."""
+    m = b.match
+    head = f"{m.date_text} · {m.opponent} · {m.score} {m.result}"
+    if b.blank:
+        return None, None, None, None, f"{head}\n기록이 끊긴 판이라 막대를 그리지 않습니다."
+    xg = (f"\nxG {b.xg_for:.2f} : {b.xg_against:.2f}" if b.xg_for is not None and b.xg_against is not None else "")
+    return m.my_goals, m.opp_goals, b.xg_for, b.xg_against, head + xg
 
 
 @dataclass
@@ -351,6 +362,9 @@ class DashboardPage(QWidget):
         self.trend.body.addWidget(_label(f"최근 {DOTS_N}경기", dim=True))
         self.dots = ResultDots()
         self.trend.body.addWidget(self.dots)
+        self.form_bars = FormBars()   # 143 4 — 점과 같은 판을 같은 칸에
+        self.form_bars.setToolTip(glossary.tip("form_bars"))
+        self.trend.body.addWidget(self.form_bars)
         self.trend_chart = AreaTrendChart()
         self.trend.body.addWidget(self.trend_chart, 1)
         row.addWidget(self.trend, 2)
@@ -682,6 +696,7 @@ class DashboardPage(QWidget):
         recent = core.recent_games(d.range_matches, DOTS_N)   # F — 표시한 판을 뺀 뒤 최근 DOTS_N 판
         self.dots.set_data([(m.result, f"{m.date_text} · {m.opponent} · {m.score} {m.result}")
                             for m in recent])
+        self.form_bars.set_data([form_bar_item(b) for b in core.form_bars(d.range_matches, d.range_details, d.ouid, DOTS_N)])
         w = d.trend_weights
         rates = [v for i, (_, v, _) in enumerate(d.trend_points) if w is None or w[i]]
         self.trend_chart.set_data(d.trend_points, avg_weights=w, axis=Axis.fit_pct(rates),
