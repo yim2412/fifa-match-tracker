@@ -43,7 +43,7 @@ from habits import (GOAL_KIND_NOTE, GOAL_KINDS, MAX_LEAD, Chip, DivisionRun, Div
                     division_runs, division_stays, goal_flow, half_share_diff, paired_diff, pct, side_totals, strength_chips,
                     AttackRoutes, ROUTES, RouteRow, attack_routes, classify_route,
                     HabitBin, HabitTable, Luck, RequiredRow, StreakBaseline, daily_luck, habit_tables, luck_expected,
-                    streak_baseline, streak_key, DistBasis, dist_basis, dist_judged, DistRow, DistTable, dist_table, DIST_COLOR_KEYS, dist_tone,
+                    streak_baseline, streak_key, DistBasis, dist_basis, dist_judged, DistRow, DistTable, dist_table, DIST_COLOR_KEYS, dist_tone, WHEEL_GROUPS, WHEEL_GROUP_NAMES,
                     METRICS as HABIT_METRICS, N19_CHIP_KEYS, PosCell, PosLevel, pos_level,
                     DaySummary, FirstReach, ScoreReport, club_day, day_delta, decisive_rate, first_reach, score_report,
                     CalDay, CalSummary, cal_summary, calendar_days, Run as HistoryRun, history_runs)
@@ -73,7 +73,7 @@ from rankmeta import (
     ClubHead, club_head, dd_band, fc_rank_range, rank_of,
     RewardBand, RewardBoard, TopCard, reward_board, top3,
     MINOR_LABEL, is_minor_color, minor_formations, usage_counts,
-    TcBoard, TcBoardRow, team_color_board, TcDetail, TcOwner, tc_detail, tc_top_owners,
+    TcBoard, TcBoardRow, team_color_board, TcDetail, TcOwner, tc_detail, tc_top_owners, TcQuadrant, tc_quadrant, tc_value_top,
     ChampGames, champ_games, rank_cut, last_raw_id,
     LateCell, LateRise, LateRow, late_rise, MetaAvg, meta_avg_elo,
     SimRow, Similar, StepTable, my_emblem, similar_rankers, snapshot_formation, step_reached, step_table, tactic_target,
@@ -140,6 +140,7 @@ __all__ = [
     # habits·ownerdist — 구단주 분포 판정(49단계 조각 ②) · 받기(ownerdist.run_round)는 로더가 부른다
     "DistBasis", "dist_basis", "dist_judged", "HABIT_METRICS", "N19_CHIP_KEYS", "OwnerDist", "load_owner_dist",
     "DistRow", "DistTable", "StrataDist", "dist_table", "load_strata", "stratum_of",   # 97 X3 분포 대비
+    "WHEEL_GROUPS", "WHEEL_GROUP_NAMES",   # 144 11 백분위 휠
     "DIST_COLOR_KEYS", "dist_tone",   # 143 분포 대비 칸 막대 색
     "PosCell", "PosDist", "PosLevel", "load_pos_dist", "pos_level",   # C4 자리별 수준(50단계 ③)
     # habits — N16 운 범위 · A3 연승·연패 우연 기준 · N20 경기 습관(2.7.1)
@@ -181,6 +182,7 @@ __all__ = [
     "winrate_peers", "winrate_to_elo",
     "ExpectedGap", "GapRow", "expected_gap",   # 135 하루 승률 기대 대비
     "TcBoard", "TcBoardRow", "team_color_board",   # 67 R1 팀컬러 목록
+    "TcQuadrant", "tc_quadrant", "tc_value_top",   # 144 12·13 팀컬러 지도
     "TcDetail", "TcOwner", "tc_detail", "tc_top_owners",   # 67 R2 팀컬러 상세 창
     "ChampGames", "champ_games", "rank_cut", "last_raw_id",   # 67 R5 달성 판수 · R4·R8 20위 컷
     "LateCell", "LateRise", "LateRow", "late_rise",           # 110 L1 막판 상승폭
@@ -302,7 +304,7 @@ FILTER_PLAN: dict[str, tuple[str, tuple[str, ...]]] = {
         "my_team_color", "recommend", "recommend_candidates", "rank_trend_series", "meta_trend", "elo_hist_series",
         "elo_marker", "data_time", "meta_status", "is_champ", "blank_label", "day_winrate", "expected_gap", "emblems_by_name",
         "find_sn", "formation_group", "group_meta", "latest_pair", "pair_text", "rank_moves", "ranked_nicknames",
-        "tier_means", "value_bins", "value_score", "weekly", "winrate_peers", "winrate_to_elo", "team_color_board",
+        "tier_means", "value_bins", "value_score", "weekly", "winrate_peers", "winrate_to_elo", "team_color_board", "tc_quadrant", "tc_value_top",
         "tc_detail", "tc_top_owners", "champ_games", "rank_cut", "last_raw_id", "late_rise", "meta_avg_elo", "similar_rankers", "snapshot_formation", "step_table", "step_reached", "my_emblem", "tactic_target", "opp_rank_rows", "opp_rank_label",
         "bin_of_value", "opp_scores", "card_screen_state", "lineup_cards", "player_card", "price_days", "price_index",
         "squad_ovr", "value_breakdown", "squads_by_day", "value_series", "enhance_cheapest_protect", "enhance_estimate", "enhance_levels",

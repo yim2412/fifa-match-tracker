@@ -425,6 +425,10 @@ DIST_CHIP_KEYS = ("finish", "tackle_rate")
 # 143 2 — [분포 대비] 칸 막대에 좋음·나쁨 색을 칠하는 지표. 칩 둘에 문장(analysis._creation_rules)이 분포로 판정하는
 # 유효슛당 골을 더한 셋 — 슛 수·롱 스루 비율·점유율은 스타일이라 끝에 있어도 중립(1회차 [상] 1 · 2회차 [중])
 DIST_COLOR_KEYS = DIST_CHIP_KEYS + ("goals_per_on_target",)
+# 144 11 백분위 휠 묶음(계획 1회차 [중] 11) — 지표 → 묶음 · 이름은 휠 아래 범례 글
+WHEEL_GROUPS = {"shots": "attack", "goals_per_on_target": "attack", "finish": "attack", "tackle_rate": "defense",
+                "possession": "style", "long_through_rate": "style"}
+WHEEL_GROUP_NAMES = {"attack": "공격", "defense": "수비", "style": "스타일"}
 
 
 def dist_tone(key: str, side: int) -> int:

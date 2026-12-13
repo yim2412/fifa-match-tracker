@@ -24,10 +24,10 @@ import math
 from dataclasses import dataclass
 from datetime import datetime
 
-from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt
+from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import (QColor, QFont, QFontMetrics, QPainter,
                          QPainterPath, QPen, QPolygonF)
-from PySide6.QtWidgets import QToolTip, QWidget
+from PySide6.QtWidgets import QSizePolicy, QToolTip, QWidget
 
 import theme as T
 
@@ -1634,6 +1634,231 @@ class PeriodBars(_Chart):
             p.drawText(QRectF(ml + slot * i, bottom + 4 + fm.height(), slot, fm.height()), Qt.AlignmentFlag.AlignCenter,
                        f"슛 {sf}:{sa}")
             self._hits.append((QRectF(ml + slot * i, 0, slot, h), tip))
+
+
+WHEEL_RINGS = (25, 50, 75, 100)   # 백분위 휠 안내 고리
+WHEEL_MIN_H = 160                 # 1280x720 에서 [분포 대비] 표 여섯 줄 아래 남는 높이(144 11 · 탭 페이지는 스크롤되지 않는다)
+
+
+class PercentileWheel(_Chart):
+    """[성적 진단 › 분포 대비] 백분위 휠(144 11) — 지표마다 같은 각도의 조각 하나, 백분위만큼 바깥으로 길다.
+    값은 dist_table 의 백분위 그대로(표와 같다) · 색은 묶음(T.WHEEL_GROUP_COLORS) · 백분위가 없는 지표("분포 부족")는
+    테두리만 있는 빈 조각. wedges: (지표 이름, 백분위 | None, 반지름 비율) — 테스트가 읽는다."""
+
+    def __init__(self):
+        super().__init__(min_h=WHEEL_MIN_H)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self._items: list[tuple[str, float | None, str]] = []
+        self._names: dict = {}
+        self.wedges: list[tuple[str, float | None, float]] = []
+        self.legend: list[str] = []
+
+    def sizeHint(self) -> QSize:
+        return QSize(300, WHEEL_MIN_H)   # 남는 높이만큼 늘어난다(Expanding) — 원하는 높이가 크면 페이지가 스크롤됐다
+
+    def set_data(self, items: list[tuple[str, float | None, str]], names: dict | None = None) -> None:
+        """items: (지표 이름, 백분위 0~100 | None, 묶음 키 attack·defense·style) · names: 묶음 키 → 범례 글."""
+        self._items = list(items)
+        self._names = dict(names or {})
+        self.update()
+
+    def paintEvent(self, event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        self._hits, self.wedges, self.legend = [], [], []
+        if not self._items:
+            p.end()   # 빈 휠은 그리지 않는다 — 이유는 화면 요약 줄이 말한다(144 11)
+            return
+        small = _small_font(self.font())
+        fm = QFontMetrics(small)
+        p.setFont(small)
+        w, h = self.width(), self.height()
+        # 범례 — 맨 아래 한 줄(나오는 묶음만 · 처음 나온 순서)
+        x, ly = 4.0, h - fm.height() - 2
+        for g in dict.fromkeys(g for _l, _v, g in self._items):
+            name = self._names.get(g, g)
+            p.fillRect(QRectF(x, ly + fm.height() / 2 - 4, 8, 8), QColor(T.WHEEL_GROUP_COLORS.get(g, T.TEXT_DIM)))
+            p.setPen(QColor(T.TEXT_DIM))
+            p.drawText(QRectF(x + 11, ly, fm.horizontalAdvance(name) + 4, fm.height()), Qt.AlignmentFlag.AlignLeft, name)
+            x += 11 + fm.horizontalAdvance(name) + 12
+            self.legend.append(name)
+        h = ly - 2   # 휠은 범례 위 자리에
+        label_w = max(fm.horizontalAdvance(f"{lb} 100") for lb, _v, _g in self._items) + 6
+        r_max = max(min(w / 2 - label_w, h / 2 - fm.height() * 1.5) - 4, 20)
+        c = QPointF(w / 2, h / 2)
+        for ring in WHEEL_RINGS:
+            rr = r_max * ring / 100
+            p.setPen(QPen(QColor(T.CHART_AXIS if ring in (50, 100) else T.CHART_GRID), 1))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawEllipse(c, rr, rr)
+        n = len(self._items)
+        span = 360 / n
+        for i, (label, pct, group) in enumerate(self._items):
+            start = 90 - i * span   # 12시부터 시계 방향
+            col = QColor(T.WHEEL_GROUP_COLORS.get(group, T.TEXT_DIM))
+            frac = None if pct is None else min(max(pct, 0.0), 100.0) / 100
+            rr = r_max * (frac if frac is not None else 1.0)
+            path = QPainterPath()
+            path.moveTo(c)
+            path.arcTo(QRectF(c.x() - rr, c.y() - rr, 2 * rr, 2 * rr), start - GAP, -(span - 2 * GAP))
+            path.closeSubpath()
+            if frac is None:
+                p.setPen(QPen(QColor(T.TEXT_DIM), 1, Qt.PenStyle.DashLine))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+            else:
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(col)
+            p.drawPath(path)
+            self.wedges.append((label, pct, frac if frac is not None else 0.0))
+            mid = math.radians(start - span / 2)
+            lx, ly = c.x() + (r_max + 6) * math.cos(mid), c.y() - (r_max + 6) * math.sin(mid)
+            text = f"{label} {pct:.0f}" if pct is not None else f"{label} -"
+            tw = fm.horizontalAdvance(text) + 4
+            left = lx - tw if math.cos(mid) < -0.2 else (lx if math.cos(mid) > 0.2 else lx - tw / 2)
+            top = ly - fm.height() if math.sin(mid) > 0.2 else (ly if math.sin(mid) < -0.2 else ly - fm.height() / 2)
+            rect = QRectF(min(max(left, 0.0), w - tw), min(max(top, 0.0), h - fm.height()), tw, fm.height())
+            p.setPen(QColor(T.TEXT))
+            p.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)
+            self._hits.append((path, f"{label} · 백분위 {pct:.0f}" if pct is not None else f"{label} · 분포 부족"))
+
+
+@dataclass
+class ScatterPoint:
+    """지도의 점 하나(144 12·13)."""
+    x: float
+    y: float
+    key: str
+    tip: str
+    dim: bool = False        # 인원이 적어 흐리게
+    mark: bool = False       # 이름을 붙이고 크게(사분면은 점유율 상위 · 가성비 지도는 가성비 상위)
+    label: str = ""
+
+
+SCATTER_R = 4
+SCATTER_MARK_R = 6
+
+
+class ScatterMap(_Chart):
+    """[메타 분석 › 팀컬러] 사분면 지도·가성비 지도(144 12·13) — 점은 팀컬러, 누르면 point_clicked(키).
+    x_log 면 가로축 로그 눈금(값 ≤ 0 인 점은 그리지 않는다) · mid 는 (가로, 세로) 가운데 선 · quads 는 (왼위, 오른위,
+    왼아래, 오른아래) 칸 이름 · shade_x 는 그 값 이하 가로 영역을 옅게 칠한다(가성비 지도의 "내 구단가치 이하").
+    drawn: (키, 점 자리) · shade_rect — 테스트가 읽는다."""
+
+    point_clicked = Signal(str)
+
+    def __init__(self, empty_text: str = EMPTY_TEXT):
+        super().__init__(min_h=300)
+        self._pts: list[ScatterPoint] = []
+        self._opt: dict = {}
+        self._empty_text = empty_text
+        self.drawn: list[tuple[str, QPointF]] = []
+        self.shade_rect: QRectF | None = None
+
+    def set_data(self, points: list[ScatterPoint], *, x_label: str, y_label: str, x_fmt, y_fmt, x_log: bool = False,
+                 mid: tuple[float, float] | None = None, quads: tuple[str, str, str, str] | None = None,
+                 shade_x: float | None = None) -> None:
+        self._pts = [pt for pt in points if not x_log or pt.x > 0]
+        self._opt = dict(x_label=x_label, y_label=y_label, x_fmt=x_fmt, y_fmt=y_fmt, x_log=x_log, mid=mid, quads=quads,
+                         shade_x=shade_x)
+        self.update()
+
+    def _tx(self, v: float) -> float:
+        return math.log10(v) if self._opt.get("x_log") else v
+
+    def paintEvent(self, event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        self._hits, self.drawn, self.shade_rect = [], [], None
+        if not self._pts:
+            self._empty(p, self._empty_text)
+            return
+        o = self._opt
+        small = _small_font(self.font())
+        fm = QFontMetrics(small)
+        p.setFont(small)
+        w, h = self.width(), self.height()
+        xs = [self._tx(pt.x) for pt in self._pts]
+        ys = [pt.y for pt in self._pts]
+        x0, x1 = min(xs), max(xs)
+        y0, y1 = min(ys), max(ys)
+        xp, yp = (x1 - x0) * 0.06 or 0.5, (y1 - y0) * 0.08 or 1.0
+        x0, x1, y0, y1 = x0 - xp, x1 + xp, y0 - yp, y1 + yp
+        ml = max(fm.horizontalAdvance(o["y_fmt"](v)) for v in (y0, y1)) + 10
+        mr, mt, mb = 12, fm.height() + 6, fm.height() * 2 + 10
+        pw, ph = max(w - ml - mr, 1), max(h - mt - mb, 1)
+
+        def X(v: float) -> float:
+            return ml + pw * (self._tx(v) - x0) / (x1 - x0)
+
+        def Y(v: float) -> float:
+            return mt + ph * (1 - (v - y0) / (y1 - y0))
+
+        plot = QRectF(ml, mt, pw, ph)
+        if o["shade_x"] is not None and (not o["x_log"] or o["shade_x"] > 0):
+            right = min(max(X(o["shade_x"]), ml), ml + pw)
+            self.shade_rect = QRectF(ml, mt, right - ml, ph)
+            p.fillRect(self.shade_rect, QColor(T.blend(T.PANEL, T.GOOD_FILL, T.CHIP_SOFT_MIX)))
+        p.setPen(QPen(QColor(T.CHART_AXIS), 1))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawRect(plot)
+        if o["mid"] is not None:
+            mx, my = X(o["mid"][0]), Y(o["mid"][1])
+            p.setPen(QPen(QColor(T.CHART_AXIS), 1, Qt.PenStyle.DashLine))
+            p.drawLine(QPointF(mx, mt), QPointF(mx, mt + ph))
+            p.drawLine(QPointF(ml, my), QPointF(ml + pw, my))
+        if o["quads"]:
+            p.setPen(QColor(T.TEXT_DIM))
+            tl, tr, bl, br = o["quads"]
+            pad = 6
+            for text, align in ((tl, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop),
+                                (tr, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop),
+                                (bl, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignBottom),
+                                (br, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignBottom)):
+                p.drawText(plot.adjusted(pad, pad, -pad, -pad), align, text)
+        # 축 글자 — 양 끝과 가운데
+        p.setPen(QColor(T.TEXT_DIM))
+        for v in (y0 + yp, (y0 + y1) / 2, y1 - yp):
+            p.drawText(QRectF(0, Y(v) - fm.height() / 2, ml - 6, fm.height()),
+                       Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, o["y_fmt"](v))
+        for tv in (x0 + xp, (x0 + x1) / 2, x1 - xp):
+            v = 10 ** tv if o["x_log"] else tv
+            text = o["x_fmt"](v)
+            tw = fm.horizontalAdvance(text) + 4
+            left = min(max(X(v) - tw / 2, ml), ml + pw - tw)
+            p.drawText(QRectF(left, mt + ph + 4, tw, fm.height()), Qt.AlignmentFlag.AlignCenter, text)
+        p.drawText(QRectF(ml, mt + ph + 4 + fm.height(), pw, fm.height()), Qt.AlignmentFlag.AlignCenter, o["x_label"])
+        p.drawText(QRectF(ml, 0, pw, mt), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, o["y_label"])
+        # 점 — 흐린 점부터(위에 덮이지 않게) · 이름은 mark 만
+        for pt in sorted(self._pts, key=lambda q: (not q.dim, q.mark)):
+            c = QPointF(X(pt.x), Y(pt.y))
+            r = SCATTER_MARK_R if pt.mark else SCATTER_R
+            col = T.TEXT_DIM if pt.dim else (T.GOOD_FILL if pt.mark and o["shade_x"] is not None else T.ACCENT_FILL)
+            p.setPen(QPen(QColor(T.PANEL), 1))
+            p.setBrush(QColor(col))
+            p.drawEllipse(c, r, r)
+            self.drawn.append((pt.key, c))
+            self._hits.append((QRectF(c.x() - r - 2, c.y() - r - 2, 2 * r + 4, 2 * r + 4), pt.tip))
+            if pt.mark and pt.label:
+                tw = fm.horizontalAdvance(pt.label) + 4
+                left = c.x() + r + 2 if c.x() + r + 2 + tw <= ml + pw else c.x() - r - 2 - tw
+                p.setPen(QColor(T.TEXT))
+                p.drawText(QRectF(left, c.y() - fm.height() / 2, tw, fm.height()), Qt.AlignmentFlag.AlignCenter, pt.label)
+
+    def key_at(self, pos: QPointF) -> str | None:
+        """그 자리에 가장 가까운 점의 키 — 점 반지름 + 4px 안에서만."""
+        best, dist = None, float(SCATTER_MARK_R + 4)
+        for key, c in self.drawn:
+            d = math.hypot(c.x() - pos.x(), c.y() - pos.y())
+            if d <= dist:
+                best, dist = key, d
+        return best
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            key = self.key_at(event.position())
+            if key is not None:
+                self.point_clicked.emit(key)
+        super().mousePressEvent(event)
 
 
 class ResultDots(_Chart):

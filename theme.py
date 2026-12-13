@@ -251,6 +251,8 @@ G8_DARK_DIM = "#9aa79d"       # 아래 끝 밑 글자
 G8_LIGHT_TEXT = ("#000000", "#ffffff")   # 값 > G8_LIGHT_WHITE_FROM 이면 흰색
 G8_LIGHT_WHITE_FROM = 700
 POS_COLORS = {"FW": _P["POS_FW"], "MF": _P["POS_MF"], "DF": _P["POS_DF"], "GK": _P["POS_GK"]}
+# 144 11 백분위 휠 묶음 색 — 공격에 포지션 빨강(POS_FW)을 쓰면 나쁨 빨강으로 읽혀 나·강조 초록으로
+WHEEL_GROUP_COLORS = {"attack": ACCENT_FILL, "defense": BLUE, "style": PURPLE}
 
 FONT_FAMILY = "Malgun Gothic"  # 한글이 대부분이라 명시 — 미지정이면 플랫폼 따라 들쭉날쭉
 BASE_FONT_PX = 16

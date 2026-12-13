@@ -2927,6 +2927,16 @@ def test_distcmp_tab_empty_states_rows_and_stratum_column():
             want = [(5.0, -1 if k in core.DIST_COLOR_KEYS else 0) for k in store.OWNER_METRICS]
             assert pips == want, (pips, want)
             assert sum(1 for _, tone in pips if tone) == 3, "색 지표가 셋이 아니다"
+            # 144 11 — 표 옆 휠: 값은 표의 백분위 그대로 · 묶음 색 · 범례
+            wh = _win.distcmp_wheel
+            assert not wh.isHidden() and wh._items, "표가 있는데 휠이 비었다"
+            wh.resize(300, 300)
+            wh.grab()
+            assert [(lb, pc) for lb, pc, _f in wh.wedges] == [(r[0], 5.0) for r in rows], wh.wedges
+            assert all(abs(f - 0.05) < 1e-9 for _l, _p, f in wh.wedges), wh.wedges
+            assert wh.legend == ["공격", "수비", "스타일"], wh.legend
+            groups = [g for _l, _p, g in wh._items]
+            assert groups == [core.WHEEL_GROUPS[k] for k in store.OWNER_METRICS] and set(groups) == {"attack", "defense", "style"}
             tip = t.horizontalHeaderItem(layer).toolTip()
             assert tip.startswith(app_main.glossary.tip("dist_compare")) and "1~200 · 201~1,000 · 1,001~3,000위" in tip, tip
             assert "등급대가 아니라" in tip and tip == _win.lb_distcmp_summary.toolTip() + " " + _win.DISTCMP_STRATUM_TIP.format(
@@ -2946,6 +2956,7 @@ def test_distcmp_tab_empty_states_rows_and_stratum_column():
             _win._distcmp_key = None
             _win._render_distcmp()
             assert say() == _win.DISTCMP_NEED.format(n=config.OWNER_DIST_MATCHES) and not _distcmp_rows()
+            assert _win.distcmp_wheel._items == [], "표가 비었는데 휠이 남았다"
         # 내 1000판 판정은 같은 바퀴·같은 경기면 다시 안 센다 · 새 바퀴면 센다
         with _OwnerDistOn(_FakeDist()) as od:
             fake = _StrataFake()
@@ -13927,6 +13938,193 @@ def _meta_db_moving(days=4, people=300, me=None):
             rankcollect.save_snapshot(c, rows, t + timedelta(minutes=30), ref_time=t.isoformat(timespec="seconds"))
     finally:
         c.close()
+
+
+def test_percentile_wheel_144():
+    from PySide6.QtCore import QPoint
+    from PySide6.QtGui import QColor
+    # 144 11 — 조각 길이 = 백분위 · 분포 부족은 빈 조각(점선 · 길이 0 으로 셈) · 묶음 색이 픽셀에
+    w = charts.PercentileWheel()
+    w.resize(300, 300)
+    w.set_data([("가", 100.0, "attack"), ("나", 50.0, "defense"), ("다", None, "style"), ("라", 0.0, "style")],
+               {"attack": "공격", "defense": "수비", "style": "스타일"})
+    img = w.grab().toImage()
+    assert [(lb, round(f, 2)) for lb, _p, f in w.wedges] == [("가", 1.0), ("나", 0.5), ("다", 0.0), ("라", 0.0)], w.wedges
+    assert w.legend == ["공격", "수비", "스타일"]
+    tips = [t for _r, t in w._hits]
+    assert tips == ["가 · 백분위 100", "나 · 백분위 50", "다 · 분포 부족", "라 · 백분위 0"], tips
+    # 1시 반 방향(첫 조각 · 100) 바깥쪽에 공격 색 · 4시 반 방향(둘째 · 50) 안쪽에 수비 색, 바깥쪽엔 없다
+    cx, cy = 150, (w.height() - 4 - w.fontMetrics().height()) / 2
+
+    def at(deg: float, frac: float) -> str:
+        import math as m
+        r = (min(150 - 60, cy - 30)) * frac
+        return img.pixelColor(int(cx + r * m.cos(m.radians(deg))), int(cy - r * m.sin(m.radians(deg)))).name()
+
+    assert at(45, 0.6) == QColor(T.WHEEL_GROUP_COLORS["attack"]).name(), at(45, 0.6)
+    assert at(-45, 0.2) == QColor(T.WHEEL_GROUP_COLORS["defense"]).name(), at(-45, 0.2)
+    assert at(-45, 0.8) != QColor(T.WHEEL_GROUP_COLORS["defense"]).name(), "백분위 50 조각이 바깥까지 칠해졌다"
+    w.set_data([])
+    w.grab()
+    assert w.wedges == [] and w.legend == []
+
+
+def test_scatter_map_144():
+    from PySide6.QtCore import QPoint
+    from PySide6.QtGui import QColor
+    # 144 12·13 — 로그 축 · 흐림 · 이름 · 칠한 곳 · 누르면 키
+    m = charts.ScatterMap("없음")
+    m.resize(500, 360)
+    got = []
+    m.point_clicked.connect(got.append)
+    pts = [charts.ScatterPoint(1.0, 40.0, "a", "a"), charts.ScatterPoint(10.0, 50.0, "b", "b", mark=True, label="b"),
+           charts.ScatterPoint(100.0, 60.0, "c", "c", dim=True), charts.ScatterPoint(0.0, 70.0, "zero", "zero")]
+    m.set_data(pts, x_label="x", y_label="y", x_fmt=str, y_fmt=str, x_log=True, mid=(10.0, 50.0), shade_x=10.0)
+    m.grab()
+    pos = dict(m.drawn)
+    assert set(pos) == {"a", "b", "c"}, "로그 축인데 0 인 점을 그렸다"
+    # 로그 눈금이면 1 → 10 과 10 → 100 의 간격이 같다
+    assert abs((pos["b"].x() - pos["a"].x()) - (pos["c"].x() - pos["b"].x())) < 1.0, pos
+    assert pos["a"].y() > pos["b"].y() > pos["c"].y()
+    assert m.shade_rect is not None and abs(m.shade_rect.right() - pos["b"].x()) < 1.0, m.shade_rect
+    assert m.key_at(pos["b"]) == "b" and m.key_at(QPointF(pos["b"].x() + 40, pos["b"].y() + 40)) is None
+    from PySide6.QtTest import QTest
+    QTest.mouseClick(m, Qt.MouseButton.LeftButton, pos=QPoint(int(pos["c"].x()), int(pos["c"].y())))
+    assert got == ["c"], got
+    img = m.grab().toImage()
+    assert img.pixelColor(int(pos["c"].x()), int(pos["c"].y())).name() == QColor(T.TEXT_DIM).name(), "흐린 점이 흐리지 않다"
+    assert img.pixelColor(int(pos["b"].x()), int(pos["b"].y())).name() == QColor(T.GOOD_FILL).name(), "칠한 곳 상위 점 색"
+    assert img.pixelColor(int(pos["a"].x()), int(pos["a"].y())).name() == QColor(T.ACCENT_FILL).name()
+    m.set_data(pts, x_label="x", y_label="y", x_fmt=str, y_fmt=str)   # 선형 · 칠하지 않음
+    m.grab()
+    assert "zero" in dict(m.drawn) and m.shade_rect is None
+
+
+def test_tc_quadrant_and_value_top_144():
+    # 144 12·13 계산 — 승률 없는 줄 빼기 · 가운데 값은 흐리지 않은 줄로만 · 상위 3은 내 값 이하 · score_sig 만
+    from types import SimpleNamespace as NS
+    mk = lambda k, users, share, rate, score=None, sig=True, value=None: NS(
+        key=k, users=users, share=share, rate=rate, score=score, score_sig=sig, value=value)
+    lo = config.META_MIN_USERS
+    rows = [mk("a", lo, 10.0, 40.0), mk("b", lo + 5, 20.0, 60.0), mk("c", lo - 1, 1.0, 99.0), mk("d", lo, 5.0, None),
+            mk("e", lo, 0.0, 50.0), mk("f", lo + 1, 30.0, 95.0)]
+    q = core.tc_quadrant(rows)
+    assert [r.key for r in q.rows] == ["a", "b", "c", "f"] and q.no_rate == 2, q
+    assert q.thin == {"c"} and (q.x_mid, q.y_mid) == (20.0, 60.0), q   # 평균이면 65
+    assert core.tc_quadrant([mk("c", lo - 1, 1.0, 50.0)]).x_mid is None
+    vr = [mk("p", 9, 1, 1, 300, True, 100), mk("q", 9, 1, 1, 900, False, 50), mk("r", 9, 1, 1, 500, True, 200),
+          mk("s", 9, 1, 1, 700, True, 90), mk("t", 9, 1, 1, None, True, 10), mk("u", 9, 1, 1, 600, True, None),
+          mk("v", 9, 1, 1, 100, True, 80), mk("w", 9, 1, 1, 200, True, 100)]
+    assert [r.key for r in core.tc_value_top(vr, 100)] == ["s", "p", "w"]
+    assert [r.key for r in core.tc_value_top(vr, None)] == ["s", "r", "p"], "내 값을 모르면 거르지 않는다"
+    assert [r.key for r in core.tc_value_top(vr, 85)] == ["v"]
+
+
+def test_tc_maps_screen_144():
+    from PySide6.QtCore import QPoint
+    from PySide6.QtGui import QColor
+    # 144 12·13 화면 — 칩 셋 · 지도는 목록과 같은 거르기 · 점을 누르면 효과 창 · 내 구단가치는 H3 와 같은 값
+    with _MetaEnv() as env:
+        env.write(collect=1)
+        _meta_db_moving()
+        _win._go_page("메타 분석", "팀컬러")
+        _win._invalidate("tcboard")
+        chips, stack = _win.tc_view_chips, _win.tc_view_stack
+        assert [chips.itemData(i) for i in range(chips.count())] == ["list", "quad", "value"]
+        for i in range(3):
+            chips.setCurrentIndex(i)
+            assert stack.currentIndex() == i
+        chips.setCurrentIndex(0)
+        b = _win.tc_board
+        q = _win.tc_quad
+        assert [r.key for r in q.rows] == [r.key for r in b.rows if r.rate is not None and r.share > 0], q
+        _win.tc_quad_map.resize(700, 420)
+        _win.tc_quad_map.grab()
+        assert sorted(k for k, _c in _win.tc_quad_map.drawn) == sorted(r.key for r in q.rows)
+        _win.ed_tcboard.setText("팀1")
+        assert [r.key for r in _win.tc_quad.rows] == ["팀1"], "검색이 지도에 안 걸렸다"
+        _win.ed_tcboard.setText("")
+        assert len(_win.tc_quad.rows) == len(q.rows)
+        opened = []
+        keep = _win._open_teamcolor_effect
+        try:
+            _win._open_teamcolor_effect = opened.append   # 화면의 연결은 그대로(람다가 이 이름을 그때그때 찾는다)
+            from PySide6.QtTest import QTest
+            k, c = _win.tc_quad_map.drawn[-1]   # 겹친 점은 맨 위(마지막에 그린 것)가 눌린다
+            QTest.mouseClick(_win.tc_quad_map, Qt.MouseButton.LeftButton, pos=QPoint(int(c.x()), int(c.y())))
+            vm = _win.tc_value_map
+            vm.resize(600, 360)
+            vm.grab()
+            k2, c2 = vm.drawn[-1]
+            QTest.mouseClick(vm, Qt.MouseButton.LeftButton, pos=QPoint(int(c2.x()), int(c2.y())))
+            assert opened == [k, k2], opened
+        finally:
+            del _win._open_teamcolor_effect
+        assert _win._open_teamcolor_effect == keep
+        # 내 구단가치 — H3 와 같은 길 · 바뀌면 가성비 지도가 다시 그려진다
+        from types import SimpleNamespace as NS
+        mtv = app_main.my_team_value
+        assert mtv([{"team_value": 10}, {"team_value": None}, {"team_value": 30}, {}], None) == (30, "검색 때"), "마지막 검색 값이 아니다"
+        assert mtv([{}], NS(my_value=77)) == (77, "마지막 수집") and mtv([], NS(my_value=None)) is None and mtv([], None) is None
+        keep_elo, ouid = dict(_win._elo), _win._ouid
+        try:
+            _win._elo[ouid] = NS(rows=[{"team_value": 5}, {"team_value": 9}], club=NS(my_value=1))
+            assert _win._my_team_value() == 9, "가성비 지도의 내 구단가치가 H3 와 다르다"
+        finally:
+            _win._elo.clear()
+            _win._elo.update(keep_elo)
+        keep_mv = _win._my_team_value
+        try:
+            vals = sorted(r.value for r in b.rows if r.value)
+            assert vals, "픽스처에 구단가치가 없다 — 아래 단언이 비었다"
+            # 픽스처엔 가성비가 또렷한 줄이 없어 상위 목록이 빈다 — 계산은 test_tc_quadrant_and_value_top_144 가 재고,
+            # 여기선 계산을 바꿔 끼워 화면 배선(넘기는 줄 · 내 값 · 목록 줄 · 칠한 곳)만 잰다
+            asked, keep_top = [], app_main.core.tc_value_top
+            app_main.core.tc_value_top = lambda rows, mine: asked.append(([r.key for r in rows], mine)) or list(rows[:2])
+            _win._my_team_value = lambda: vals[0]
+            _win.ed_tcboard.setText("팀")
+            _win._render_tc_maps()
+            assert asked[-1] == ([r.key for r in _win._tc_map_rows()], vals[0]), asked
+            assert asked[-1][0], "넘긴 줄이 비었다 — 위 단언이 비었다"
+            assert [r.key for r in _win.tc_value_top.rows()] == asked[-1][0][:2], "목록이 계산 결과가 아니다"
+            assert f"내 구단가치({_win._won(vals[0])}) 이하 가성비 상위" == _win.lb_tc_value_top.text()
+            vm = _win.tc_value_map
+            vm.resize(600, 360)
+            vm.grab()
+            assert vm.shade_rect is not None and vm.shade_rect.width() >= 0, "내 값이 있는데 칠하지 않았다"
+            assert {k for k, _c in vm.drawn} == {r.key for r in b.rows if r.value and r.elo is not None}
+            _win._my_team_value = lambda: None
+            _win._render_tc_maps()
+            vm.grab()
+            assert asked[-1][1] is None and vm.shade_rect is None
+            assert "칠하지 않았습니다" in _win.lb_tc_value_top.text()
+        finally:
+            _win._my_team_value = keep_mv
+            app_main.core.tc_value_top = keep_top
+            _win.ed_tcboard.setText("")
+        assert "tcboard" in _invalidated_by_elo_ready(), "점수 기록이 와도 가성비 지도의 내 구단가치가 안 바뀐다"
+
+
+def _invalidated_by_elo_ready() -> list[str]:
+    seen, keep = [], (_win._invalidate, _win._render_elo, _win._render_division, _win._load_predict)
+    keep_elo, keep_req, keep_ouid = dict(_win._elo), dict(_win._elo_req), _win._ouid   # 가짜 점수 자료가 뒤 테스트로 새지 않게
+    try:
+        _win._invalidate = seen.append
+        _win._render_elo = _win._render_division = lambda *a: None
+        _win._load_predict = lambda *a: None
+        ouid = _win._ouid or "me"
+        _win._ouid = ouid
+        from types import SimpleNamespace as NS
+        _win._elo_req[ouid] = 7
+        _win._on_elo_ready(ouid, NS(req=7))
+    finally:
+        _win._invalidate, _win._render_elo, _win._render_division, _win._load_predict = keep
+        _win._ouid = keep_ouid
+        _win._elo.clear()
+        _win._elo.update(keep_elo)
+        _win._elo_req.clear()
+        _win._elo_req.update(keep_req)
+    return seen
 
 
 def test_rank_meta_tabs_draw_and_fit():

@@ -456,6 +456,42 @@ def _team_color_board(conn, top, snap_id=None) -> TcBoard:
 
 
 @dataclass
+class TcQuadrant:
+    """사분면 지도 재료(144 12) — 점은 승률이 있는 줄만 · 가운데 선은 인원이 META_MIN_USERS 이상인 줄로만."""
+    rows: list = field(default_factory=list)   # 그릴 줄(TcBoardRow)
+    thin: set = field(default_factory=set)     # 흐릴 줄의 키
+    x_mid: float | None = None                 # 점유율 가운데 값(%)
+    y_mid: float | None = None                 # 시즌 승률 가운데 값(%)
+    no_rate: int = 0                           # 승 + 패 = 0 이라 뺀 줄 수
+
+
+def tc_quadrant(rows: list) -> TcQuadrant:
+    """team_color_board 의 줄 → 사분면 지도(가로 점유율 · 세로 시즌 승률 · U5). 요청 0 · 읽기 0."""
+    out = TcQuadrant()
+    for r in rows:
+        if r.rate is None or r.share <= 0:
+            out.no_rate += 1
+            continue
+        out.rows.append(r)
+        if r.users < config.META_MIN_USERS:
+            out.thin.add(r.key)
+    full = [r for r in out.rows if r.key not in out.thin]
+    if full:
+        out.x_mid = statistics.median(r.share for r in full)
+        out.y_mid = statistics.median(r.rate for r in full)
+    return out
+
+
+def tc_value_top(rows: list, my_value: float | None, k: int = 3) -> list:
+    """가성비 지도 옆 상위 k(144 13) — 가성비가 있고 흐리지 않은(score_sig) 줄 중 구단가치 중앙값이 내 값 이하인 것,
+    가성비 높은 순. 내 값을 모르면 구단가치로 거르지 않는다."""
+    pool = [r for r in rows if r.score is not None and r.score_sig and r.value is not None
+            and (my_value is None or r.value <= my_value)]
+    pool.sort(key=lambda r: (-r.score, -r.users, r.key))
+    return pool[:k]
+
+
+@dataclass
 class TcOwner:
     rank: int
     nickname: str

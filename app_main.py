@@ -2853,6 +2853,15 @@ def rank_reward(pts: list[dict], today: date) -> tuple[int | None, int | None]:
     return rank, next((fc for cap, fc in core.reward_brackets(today) if rank <= cap), None)
 
 
+def my_team_value(rows: list[dict], club) -> tuple[float, str] | None:
+    """내 구단가치 (값, 출처) — 내 elo_history 의 마지막 검색 때 값, 없으면 마지막 수집의 내 줄(club.my_value).
+    대시보드 머리 줄 H3 와 [메타 분석 › 팀컬러] 가성비 지도(144 13)가 같이 쓴다."""
+    got = next(((r["team_value"], "검색 때") for r in reversed(rows) if r.get("team_value")), None)
+    if got is None and club is not None and club.my_value:
+        got = (club.my_value, "마지막 수집")
+    return got
+
+
 def club_cells(*, wins: list, rows: list[dict], pts: list[dict], club, season_start: datetime, today: date,
                mixed: bool, known: bool) -> list[tuple[str, str, str, str]]:
     """머리 칸 여덟 — (제목, 큰 글자, 작은 글자, 툴팁). 대시보드는 순서가 아니라 제목으로 찾는다(65 M1 배치). wins = 저장 경기(core.win_divisions) · rows = 내 elo_history ·
@@ -2880,9 +2889,7 @@ def club_cells(*, wins: list, rows: list[dict], pts: list[dict], club, season_st
                     f"{config.HEAD_TOP_CUT}위 {cut:,.2f} · 내 {me['elo']:,.2f}({me['at']:%m/%d})",
                     "마지막 수집의 순위 점수 − 내 마지막 점수 기록(예측 탭의 시즌 말 컷과 다른 '지금' 값)"))
     # H3 구단가치 등수
-    mine_tv = next(((r["team_value"], "검색 때") for r in reversed(rows) if r.get("team_value")), None)
-    if mine_tv is None and club is not None and club.my_value:
-        mine_tv = (club.my_value, "마지막 수집")
+    mine_tv = my_team_value(rows, club)
     src_tip = "넥슨 데이터센터 구단가치입니다. 실제로 뛴 11명 시세 합으로 다시 센 값과는 다릅니다."
     if club is None or not club.values:
         out.append(("구단가치 등수", "—", no_club, src_tip))
@@ -7341,13 +7348,19 @@ class MainWindow(QMainWindow):
             glossary.tip("dist_compare", self.DISTCMP_STRATUM_TIP.format(bands=" · ".join(bands))))
         self.tbl_distcmp.horizontalHeaderItem(cols.index("양 끝")).setToolTip(
             self.DISTCMP_SIDE_TIP.format(p=config.OWNER_DIST_CHIP_P))
-        v.addWidget(self.tbl_distcmp, 1)
+        v.addWidget(self.tbl_distcmp)
+        # 144 11 — 백분위 휠 · 값은 표와 같은 dist_table 의 백분위. 계획(U4)은 표 옆이었지만
+        # 1280 폭에서 표가 좁아져 가로 스크롤이 생겨(PyQt 5) 표 아래에 둔다 · 표가 없으면 아무것도 안 그린다(이유는 요약 줄)
+        self.distcmp_wheel = charts.PercentileWheel()
+        self.distcmp_wheel.setToolTip(glossary.tip("percentile_wheel"))
+        v.addWidget(self.distcmp_wheel, 1)   # 표가 다 들어간 뒤 남는 높이 — 탭 페이지는 세로로 스크롤되지 않는다(PageTabs)
         return w
 
     def _render_distcmp(self) -> None:
         """분포는 매번 fifa.db 에서(지우기·새 바퀴·낡음이 다른 신호 없이 잡히게 — _dist_basis 와 같다), 내 1000판 짝짓기만 캐시."""
         tbl, say = self.tbl_distcmp, self.lb_distcmp_summary.setText
         self._fill(tbl, [], enable_sort=False)
+        self.distcmp_wheel.set_data([])
         layer = self.DISTCMP_COLUMNS.index("내 층 평균")
         tbl.setColumnHidden(layer, True)
         if not self._ouid:
@@ -7388,6 +7401,9 @@ class MainWindow(QMainWindow):
             rows.append([r.label, (f"{r.diff:+.1f}{r.unit}", r.diff), mean,
                          ("—", -1.0) if r.pct is None else (f"{r.pct:.0f}", r.pct),
                          self.DISTCMP_SIDE[r.side] if r.pct is not None else "분포 부족"])
+        # 휠은 늘 보이게 두고 자료만 바꾼다 — 숨겼다 띄우면 표 아래 빈 칸(widgets._update_tail)과 높이를 반씩 나눴다
+        self.distcmp_wheel.set_data([(r.label, r.pct, core.WHEEL_GROUPS.get(r.key, "style")) for r in table.rows],
+                                    core.WHEEL_GROUP_NAMES)
         self._fill(tbl, rows, enable_sort=False)
         pct_col = self.DISTCMP_COLUMNS.index("백분위")
         for i, r in enumerate(table.rows):   # 정렬을 안 켠 표라 채운 순서 = table.rows 순서
@@ -11968,13 +11984,103 @@ class MainWindow(QMainWindow):
         self.cb_tcboard_sort.currentIndexChanged.connect(lambda _i: self._invalidate("tcboard"))
         bar.addWidget(self.cb_tcboard_sort)
         v.addLayout(bar)
+        # 144 12·13 — [목록 | 사분면 | 가성비 지도]. 지도는 목록과 같은 줄(거르기·검색까지 같이)
+        self.tc_view_chips = ChoiceChips(self.TC_VIEWS)
+        self.tc_view_chips.currentIndexChanged.connect(lambda i: self.tc_view_stack.setCurrentIndex(i))
+        v.addWidget(self.tc_view_chips, 0, Qt.AlignmentFlag.AlignLeft)
+        self.tc_view_stack = QStackedWidget()
         self.tc_board_list = MetricRowList()
         self.tc_board_list.setToolTip("두 번 누르면 팀컬러 효과 창")
         self.tc_board_list.activated.connect(self._on_tc_board_activated)
-        v.addWidget(self.tc_board_list, 1)
+        self.tc_view_stack.addWidget(self.tc_board_list)
+        self.tc_quad_map = charts.ScatterMap("승률을 낼 팀컬러가 없습니다")
+        self.tc_quad_map.setToolTip(glossary.tip("quadrant_map"))
+        self.tc_quad_map.point_clicked.connect(lambda k: self._open_teamcolor_effect(k))
+        self.tc_view_stack.addWidget(self.tc_quad_map)
+        page = QWidget()
+        hl = QHBoxLayout(page)
+        hl.setContentsMargins(0, 0, 0, 0)
+        self.tc_value_map = charts.ScatterMap("구단가치와 평균 점수를 낼 팀컬러가 없습니다")
+        self.tc_value_map.setToolTip(glossary.tip("value_map"))
+        self.tc_value_map.point_clicked.connect(lambda k: self._open_teamcolor_effect(k))
+        hl.addWidget(self.tc_value_map, 1)
+        side = QVBoxLayout()
+        self.lb_tc_value_top = self._title_label()
+        self.lb_tc_value_top.setWordWrap(True)
+        side.addWidget(self.lb_tc_value_top)
+        self.tc_value_top = MetricRowList(fixed=True)
+        self.tc_value_top.activated.connect(lambda ix: self._open_teamcolor_effect(self.tc_value_top.row(ix.row()).key)
+                                            if ix.isValid() and ix.row() < self.tc_value_top.rowCount() else None)
+        side.addWidget(self.tc_value_top)
+        side.addStretch(1)
+        hl.addLayout(side)
+        self.tc_view_stack.addWidget(page)
+        v.addWidget(self.tc_view_stack, 1)
         self.tc_board: core.TcBoard | None = None   # 테스트가 본다
         self._tc_board_keep = None
         return w
+
+    TC_VIEWS = [("목록", "list"), ("사분면", "quad"), ("가성비 지도", "value")]
+    TC_QUADS = ("적게 쓰지만 잘 이김", "많이 쓰고 잘 이김", "적게 쓰고 덜 이김", "많이 쓰지만 덜 이김")   # 왼위 · 오른위 · 왼아래 · 오른아래
+    TC_MAP_MARKS = 3   # 사분면에 이름을 붙이는 점 — 점유율 상위
+
+    # 지도 축 글 — 그릴 때마다 람다를 새로 만들면 그래프 속성(주소)이 달라져 화면 지문이 흔들렸다(test_filter_screens)
+    @staticmethod
+    def _tc_share_fmt(x: float) -> str:
+        return f"{x:.1f}%" if x < 10 else f"{x:.0f}%"
+
+    @staticmethod
+    def _tc_rate_fmt(y: float) -> str:
+        return f"{y:.0f}%"
+
+    @staticmethod
+    def _tc_elo_fmt(y: float) -> str:
+        return f"{y:,.0f}"
+
+    def _my_team_value(self) -> float | None:
+        """가성비 지도의 내 구단가치 — 대시보드 머리 줄 H3 와 같은 길(my_team_value)."""
+        data = self._elo.get(self._ouid) if self._ouid else None
+        got = my_team_value(data.rows, data.club) if data is not None else None
+        return got[0] if got else None
+
+    def _tc_map_rows(self) -> list:
+        """지도에 그릴 줄 — 목록과 같은 거르기(칩 · 검색)."""
+        res = self.tc_board
+        if res is None or res.at is None:
+            return []
+        keep, q = self._tc_board_keep, self.ed_tcboard.text().strip().lower()
+        return [r for r in res.rows if (keep is None or keep(r.key)) and (not q or q in r.key.lower())]
+
+    def _render_tc_maps(self) -> None:
+        rows = self._tc_map_rows()
+        quad = core.tc_quadrant(rows)
+        self.tc_quad = quad   # 테스트가 본다
+        top_keys = {r.key for r in sorted(quad.rows, key=lambda r: (-r.share, r.key))[:self.TC_MAP_MARKS]}
+        pts = [charts.ScatterPoint(r.share, r.rate, r.key,
+                                   f"{r.key}\n점유율 {r.share:.1f}% · {r.users:,}명\n시즌 승÷(승+패) {r.rate:.1f}%"
+                                   + ("\n인원이 적어 흐리게 그립니다" if r.key in quad.thin else ""),
+                                   dim=r.key in quad.thin, mark=r.key in top_keys, label=r.key) for r in quad.rows]
+        mid = (quad.x_mid, quad.y_mid) if quad.x_mid is not None else None
+        self.tc_quad_map.set_data(pts, x_label="점유율(로그 눈금)", y_label="시즌 승÷(승+패)",
+                                  x_fmt=self._tc_share_fmt, y_fmt=self._tc_rate_fmt,
+                                  x_log=True, mid=mid, quads=self.TC_QUADS)
+        mine = self._my_team_value()
+        top = core.tc_value_top(rows, mine)
+        self.tc_value_top_rows = top   # 테스트가 본다
+        marks = {r.key for r in top}
+        vpts = [charts.ScatterPoint(r.value, r.elo, r.key,
+                                    f"{r.key}\n구단가치 중앙값 {self._won(r.value)} · 평균 점수 {r.elo:,.0f}\n{r.users:,}명",
+                                    dim=core.is_weak(r.users, config.META_MIN_USERS), mark=r.key in marks, label=r.key)
+                for r in rows if r.value is not None and r.value > 0 and r.elo is not None]
+        self.tc_value_map.set_data(vpts, x_label="구단가치 중앙값(로그 눈금)", y_label="평균 점수", x_fmt=self._won,
+                                   y_fmt=self._tc_elo_fmt, x_log=True, shade_x=mine)
+        self.lb_tc_value_top.setText(f"내 구단가치({self._won(mine)}) 이하 가성비 상위" if mine is not None
+                                     else "가성비 상위(내 구단가치 기록이 없어 칠하지 않았습니다)")
+        self.tc_value_top.set_rows([MetricRow(r.key, f"{r.users:,}명", (
+            MetricCell(value_money_text(r.score), "가성비", None, glossary.tip("value_money")),
+            MetricCell(self._won(r.value), "구단가치 중앙값")), rank=i, icon=self._emblem_icon(r.key), key=r.key)
+            for i, r in enumerate(top, 1)])
+        self._start_list_icons(self.tc_value_top)
 
     @staticmethod
     def tc_board_sort(rows: list, how: str) -> list:
@@ -11996,6 +12102,7 @@ class MainWindow(QMainWindow):
             self._set_status(self.lb_tcboard_note, self.rank_off_note("1만 명이 쓰는 팀컬러 목록을 보여 줍니다") if not config.RANK_COLLECT
                                          else "모으는 중입니다. 다음 랭킹 수집부터 보입니다.")
             self.tc_board_list.set_rows([])
+            self._render_tc_maps()
             return
         note = []   # 78 ① — 빈 칸의 이유만(가성비 · 하루 승률이 안 나오는 까닭)
         if not res.scored:
@@ -12032,6 +12139,7 @@ class MainWindow(QMainWindow):
 
     def _apply_tc_board_filter(self) -> None:
         keep, q = self._tc_board_keep, self.ed_tcboard.text().strip().lower()
+        self._render_tc_maps()   # 지도도 같은 거르기(144 12·13)
         if keep is None and not q:
             self.tc_board_list.set_filter(None)
             return
@@ -17767,6 +17875,7 @@ class MainWindow(QMainWindow):
             self._invalidate("rewards")        # 66 G5b 같은 카드
             self._invalidate("records")        # 88 ② 시즌 최고 점수 갱신 · 지금 시즌 시작(경기 목록·대시보드는 위에서)
             self._invalidate("review")         # 97 점수·FC 칸과 최고 점수 카드가 점수 기록을 읽는다
+            self._invalidate("tcboard")        # 144 13 가성비 지도의 내 구단가치(H3 와 같은 길)
         self._load_predict(ouid)    # EloLoader 를 띄우는 모든 경우 뒤에(진입점 표 다섯째 줄)
 
     def _load_predict(self, ouid: str | None) -> None:
