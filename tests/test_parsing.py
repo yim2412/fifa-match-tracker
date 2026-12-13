@@ -243,6 +243,76 @@ def test_match_shots_88():
     assert st.match_shots(_detail_game("z"), "없음") == []
 
 
+def test_shot_bins_144():
+    """144 8·9 — 칸 매기기 shot_bin: 구간마다 정규 길이에 가둔다(전반 추가시간 ≠ 후반 첫 칸 · 후반 추가시간 ≠ 연장 첫 칸 ·
+    연장 전·후반 각각) · 기세 칸 · 15분 막대는 goal_minute_buckets 와 같은 칸(연장 경기 포함)."""
+    b = st.shot_bin
+    # 막지 않았다면: 분(minute)으로 매기면 전반 47분 슛이 45~50 칸(9)에, 후반 92분 슛이 90~95 칸(18)에 간다
+    assert int(47 // 5) == 9 and int(92 // 5) == 18
+    assert [b(0, 0, 5), b(0, 299, 5), b(0, 300, 5), b(0, 47 * 60, 5)] == [0, 0, 1, 8]   # 전반 47분 = 전반 마지막 칸
+    assert [b(1, 0, 5), b(1, 44 * 60 + 59, 5), b(1, 47 * 60, 5)] == [9, 17, 17]           # 후반 92분 = 후반 마지막 칸
+    assert [b(2, 0, 5), b(2, 17 * 60, 5), b(3, 0, 5), b(3, 20 * 60, 5)] == [18, 20, 21, 23]   # 연장 전·후반 각각 15분
+    assert b(9, 10, 5) == 21 and b(0, -5, 5) == 0                                          # 이상한 코드·음수 초
+    assert [b(0, 47 * 60, 15), b(1, 0, 15), b(1, 47 * 60, 15), b(2, 10, 15), b(3, 10, 15)] == [2, 3, 5, 6, 7]
+    assert st.momentum_ticks(5, False) == [(0, "0'"), (9, "45'"), (18, "90'")]
+    assert st.momentum_ticks(5, True) == [(0, "0'"), (9, "45'"), (18, "90'"), (21, "105'"), (24, "120'")]
+
+    def shot(period, sec, mine, result=3, xg=0.25):
+        return st.TimedShot(0.0, mine, result, xg, 0.9, 0.5, None, False, period, sec)
+    shots = [shot(0, 47 * 60, True), shot(1, 0, False, 1, 0.1), shot(1, 47 * 60, True, 1, 0.4), shot(0, 60, False, 2, 0.3)]
+    m = st.momentum_bins(shots, False, 5)
+    assert len(m) == 18 and m[0].label == "0~5" and m[8].label == "40~45" and m[9].label == "45~50" and m[17].label == "85~90"
+    assert (m[8].xg_for, m[8].goals_for, m[8].shots_for) == (0.25, 1, 1), m[8]
+    assert (m[9].xg_against, m[9].shots_against, m[9].goals_against) == (0.1, 1, 0), m[9]
+    assert m[17].xg_for == 0.4 and abs(m[0].diff + 0.3) < 1e-9, (m[17], m[0])
+    assert abs(sum(x.diff for x in m) - (0.25 + 0.4 - 0.1 - 0.3)) < 1e-9
+    two = st.momentum_bins([shot(0, 10, True, xg=0.2), shot(0, 20, True, xg=0.3), shot(0, 30, False, xg=0.1),
+                            shot(0, 40, False, xg=0.15)], False, 5)[0]   # 한 칸에 슛 둘씩 — 더해야 한다
+    assert abs(two.xg_for - 0.5) < 1e-9 and abs(two.xg_against - 0.25) < 1e-9 and (two.shots_for, two.shots_against) == (2, 2)
+    m2 = st.momentum_bins(shots + [shot(3, 14 * 60, True)], True, 5)
+    assert len(m2) == 24 and m2[18].label == "90~95" and m2[23].label == "115~120" and m2[23].xg_for == 0.25
+    assert len(st.momentum_bins([shot(2, 0, True)], False, 5)) == 18   # 연장 아님인데 연장 슛 — 버리지 않고 마지막 칸
+    assert st.momentum_bins([shot(2, 0, True)], False, 5)[-1].shots_for == 1
+    p = st.period_bins(shots, False)
+    assert [x.label for x in p] == ["0~15", "15~30", "30~45", "45~60", "60~75", "75~90"]
+    assert (p[2].shots_for, p[3].shots_against, p[5].shots_for, p[0].shots_against) == (1, 1, 1, 1)
+    p2 = st.period_bins(shots + [shot(2, 60, True), shot(3, 60, False)], True)
+    assert p2[-1].label == "연장" and (p2[-1].shots_for, p2[-1].shots_against) == (1, 1) and len(p2) == 7
+
+    # 같은 경기를 두 함수에 — 골이 같은 칸(연장 경기 · 전반·후반 추가시간 포함)
+    gt = lambda q, s: (q << 24) + s   # noqa: E731
+    me = {"shootDetail": [{"x": 0.9, "y": 0.5, "result": 3, "goalTime": gt(0, 47 * 60)},
+                          {"x": 0.9, "y": 0.5, "result": 3, "goalTime": gt(1, 46 * 60)},
+                          {"x": 0.9, "y": 0.5, "result": 3, "goalTime": gt(3, 200)}]}
+    opp = {"shootDetail": [{"x": 0.9, "y": 0.5, "result": 3, "goalTime": gt(1, 10)},
+                           {"x": 0.9, "y": 0.5, "result": 3, "goalTime": gt(2, 20 * 60)}]}
+    d = _detail_game("m", me=me, opp=opp)
+    for side in (d["matchInfo"]):
+        side["player"] = [{"spId": 1, "status": {"shoot": 1}}]
+    want = {x.label: (x.scored, x.conceded) for x in st.goal_minute_buckets([d], "me")}
+    got = {x.label: (x.goals_for, x.goals_against) for x in st.period_bins(st.match_shots(d, "me"), st.went_to_extra(d))}
+    assert want == got and got["연장"] == (1, 1) and got["30~45"] == (1, 0) and got["75~90"] == (1, 0), (want, got)
+
+
+def test_pass_ring_144():
+    """144 10 — 패스 테두리 판정: 문턱은 config 값(경계값은 위 단계) · 시도가 적거나 0 이면 없음 · 값이 이상해도 안 죽는다."""
+    import config
+    def ring(ok, tries):
+        return st.pass_ring({"status": {"passSuccess": ok, "passTry": tries}})
+    assert config.PASS_RING_BAD < config.PASS_RING_GOOD and config.PASS_RING_MIN_TRIES >= 2
+    assert ring(9, 10) == ("good", 9, 10) and ring(18, 20) == ("good", 18, 20)   # 90% 정확히는 초록
+    assert ring(17, 20)[0] == "mid" and ring(15, 20)[0] == "mid" and ring(14, 20)[0] == "bad"   # 75% 정확히는 회색
+    n = config.PASS_RING_MIN_TRIES
+    assert ring(0, n)[0] == "bad" and ring(0, n - 1) == ("", 0, n - 1) and ring(0, 0) == ("", 0, 0)
+    assert st.pass_ring({}) == ("", 0, 0) and st.pass_ring({"status": {"passTry": None, "passSuccess": "x"}}) == ("", 0, 0)
+    keep = config.PASS_RING_GOOD, config.PASS_RING_BAD, config.PASS_RING_MIN_TRIES
+    try:   # 배선 — 기본값이 아닌 문턱으로 바꾸면 판정이 따라 바뀐다
+        config.PASS_RING_GOOD, config.PASS_RING_BAD, config.PASS_RING_MIN_TRIES = 99.0, 10.0, 2
+        assert ring(9, 10)[0] == "mid" and ring(0, 2)[0] == "bad" and ring(2, 2)[0] == "good"
+    finally:
+        config.PASS_RING_GOOD, config.PASS_RING_BAD, config.PASS_RING_MIN_TRIES = keep
+
+
 def test_form_bars_143():
     """143 4 — 최근 경기 득실 막대 재료: 결과 점과 같은 최근 n 판(오래된 것부터 · 빈 판도 칸으로) · xG 는 shot_map 과
     같은 합 · 표시한 판은 F 로 빠진다."""

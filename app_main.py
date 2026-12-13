@@ -16323,12 +16323,13 @@ class MainWindow(QMainWindow):
         """칩 재료 → 줄 배치(core.pitch_rows — 위=공격 → 아래=GK, 줄 안 왼쪽 → 오른쪽). 줄이 없는 코드는 빠진다."""
         return [[cards[i] for i in row] for row in core.pitch_rows([c.pos_code for c in cards])]
 
-    def _make_pitch_from_players(self, players: list[dict]
+    def _make_pitch_from_players(self, players: list[dict], pass_ring: bool = False
                                  ) -> tuple[PitchWidget, list[int]]:
         """매치 상세의 선수 raw 목록(교체 포함) -> 선발만 배치한 축구장(v2).
 
         스쿼드 창·구단주 비교가 공유하는 조립 — 선수 카드 클릭·[안내 보기] 연결까지 여기서 끝낸다.
-        얼굴·시즌 아이콘·카드 정보는 _start_pitch_loaders 가 채운다."""
+        얼굴·시즌 아이콘·카드 정보는 _start_pitch_loaders 가 채운다. pass_ring 은 경기 상세에서만 켠다(144 10 — 구단주
+        비교는 여러 판을 모은 선발이라 한 판 패스 기록이 없다)."""
         cards = []
         for p in players:
             pos = p.get("spPosition")
@@ -16336,10 +16337,14 @@ class MainWindow(QMainWindow):
             if not isinstance(pos, int) or pos == core.SUB_POSITION:
                 continue
             grade = p.get("spGrade")
+            ring, ring_text = "", ""
+            if pass_ring:
+                ring, ok, tries = core.pass_ring(p)
+                ring_text = f"{ok}/{tries}" if tries > 0 else ""
             cards.append(PitchCard(pos, self._positions.get(pos, str(pos)),
                                    self._names.get(sp_id, str(sp_id)) if isinstance(sp_id, int) else "-",
                                    sp_id if isinstance(sp_id, int) else None,
-                                   grade if isinstance(grade, int) else None))
+                                   grade if isinstance(grade, int) else None, ring=ring, ring_text=ring_text))
         pitch = PitchWidget(self._pitch_rows(cards))
         # 선수 카드를 클릭하면 그 카드 상세(오버롤·능력치·시세 등)를 새
         # 다이얼로그로 띄운다 — 이 경기 기록의 spGrade 를 같이 넘겨서
@@ -16678,6 +16683,14 @@ class MainWindow(QMainWindow):
         w, d, lo = core.wdl(pool)
         return f"이 시즌 맞대결 {len(pool)}판 · {wdl_text(w, d, lo)} ({scope})"
 
+    @staticmethod
+    def _bin_tip(b, unit: str) -> str:
+        """기세·15분 막대 한 칸의 말풍선(144 8·9) — 양쪽 xG·슛·골."""
+        def side(xg: float, shots: int, goals: int) -> str:
+            return f"xG {xg:.2f} · 슛 {shots}" + (f" · 골 {goals}" if goals else "")
+        return (f"{b.label}{unit}\n나: {side(b.xg_for, b.shots_for, b.goals_for)}\n"
+                f"상대: {side(b.xg_against, b.shots_against, b.goals_against)}\n차이 {b.diff:+.2f}")
+
     def _detail_summary(self, dlg: "MatchDetailDialog", detail: dict, m: MatchSummary) -> QWidget:
         body = QWidget()
         v = QVBoxLayout(body)
@@ -16722,6 +16735,23 @@ class MainWindow(QMainWindow):
         xg_note.setWordWrap(True)
         v.addWidget(xg_note)
 
+        # 144 8·9 — 칸은 (구간, 경과 초)로 매긴다(추가시간은 그 구간 마지막 칸 · 위 xG 흐름은 실제 시각 그대로)
+        head("기세")
+        dlg.momentum = charts.MomentumChart()
+        dlg.momentum.setToolTip(glossary.tip("momentum"))
+        width = config.MOMENTUM_BIN_MIN
+        mbins = core.momentum_bins(shots, extra, width) if shots else []
+        dlg.momentum.set_data([b.diff for b in mbins], [self._bin_tip(b, "분") for b in mbins],
+                              core.momentum_ticks(width, extra) if mbins else [])
+        v.addWidget(dlg.momentum)
+        head("15분 구간")
+        dlg.period_bars = charts.PeriodBars()
+        dlg.period_bars.setToolTip(glossary.tip("period_bars"))
+        pbins = core.period_bins(shots, extra)
+        dlg.period_bars.set_data([(b.label, b.xg_for, b.xg_against, b.shots_for, b.shots_against,
+                                   self._bin_tip(b, "" if b.label == "연장" else "분")) for b in pbins])
+        v.addWidget(dlg.period_bars)
+
         mvp = core.match_mvp(detail, self._ouid)
         dlg.mvp = QLabel(f"MVP  {who(mvp[1])} ({'나' if mvp[0] else '상대'} · 평점 {mvp[2]:.1f})" if mvp else "MVP  -")
         dlg.mvp.setStyleSheet(f"color: {T.TEXT}; font-weight: bold;")
@@ -16765,7 +16795,7 @@ class MainWindow(QMainWindow):
             title.setStyleSheet(f"color: {T.TEXT}; font-weight: bold;")
             title.setWordWrap(True)
             pv.addWidget(title)
-            pitch, _sp_ids = self._make_pitch_from_players(players)
+            pitch, _sp_ids = self._make_pitch_from_players(players, pass_ring=True)
             pv.addWidget(pitch, 1)
             dlg.pitches[key] = pitch
             self._add_detail_colors(dlg, key, pv, colors[key])

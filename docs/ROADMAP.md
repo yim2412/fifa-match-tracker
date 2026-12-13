@@ -249,6 +249,15 @@ M2 결과에 따라 시세 받기 길(`cardcollect` 또는 `squadcmp`)이 늘 �
 
 조각: ① 경기 상세 셋(8~10) ② 분석 그림 셋(11~13).
 
+### 144 조각 ① 진행 (12-14 · Opus 구현 · diff 리뷰 전)
+
+- 8·9 끝. 칸 매기기는 `stats.shot_bin(구간, 초, 폭)` 하나이고 `goal_minute_buckets` 도 이것으로 바꿨습니다(값은 그대로 · `test_parsing` 이 같은 연장 경기를 두 함수에 넣어 대조). `TimedShot` 에 `period`·`sec` 를 더했습니다. 칸 집계는 `momentum_bins`·`period_bins`(`ShotBin`), 눈금은 `momentum_ticks`, 그림은 `charts.MomentumChart`·`charts.PeriodBars` 입니다. 칸 폭은 `config.MOMENTUM_BIN_MIN` 5분입니다.
+- 10 끝. 판정은 `stats.pass_ring`, 문턱은 `config.PASS_RING_*`(90 · 75 · 5번)입니다. 12-14 실측(이 PC 감독모드 최근 3,000경기 · 패스 5번 이상 시도한 선발 56,461명): 중앙값 87.5% · 90% 이상 44% · 75% 미만 16%. 칩 안쪽 고리로 그리고 "패스 성공/시도" 줄은 시세 줄과 같이 빠집니다(말풍선에 남음). 켜는 곳은 `_detail_squads` 의 `pass_ring=True` 하나입니다.
+- 용어 셋(`momentum`·`period_bars`·`pass_ring` · 숫자는 빼고) · 산출 방법 "경기 상세 그림" 절.
+- 손 변이 31건 전부 잡힘(첫 판 26/30 · 빠진 넷은 테스트를 보탰습니다: 한 칸 슛 둘 · 지은 연장 경기 · 글은 같고 고리만 다른 칩). 시도 수 문턱은 `test_rules` 에 걸려 `is_weak` 로 바꿨습니다.
+- 스모크 창(FHD 100%)으로 그림을 떠서 봤습니다. 기세 그래프 끝 눈금 `90'` 이 창 끝에서 잘려 안쪽으로 붙였습니다. 상세 창은 614×760 이고 [요약] 은 세로 스크롤이라 높이 문제는 없습니다.
+- 남은 것: 실데이터 exe 화면(이름이 있는 칩) · Opus diff 리뷰 · 데모에 연장 경기가 있는지(없으면 테스트 자료로만 잰 상태).
+
 ### 둘 다 지킬 것
 
 - 색은 `theme` 에서만, 화면 글은 `docs/STYLE.md` 대로, 새 상수는 `config` 에만 둡니다.

@@ -1499,6 +1499,140 @@ class XgFlowChart(_Chart):
         self.marks = {"totals": (totals[True], totals[False]), "span": span, "goals": goals}
 
 
+MOMENTUM_MIN_SCALE = 0.3   # 기세 그래프 세로 눈금 최소(xG) — 슛이 적은 경기에서 0.05 차이가 꽉 찬 막대로 보이지 않게
+PERIOD_MIN_SCALE = 0.5     # 15분 구간 막대 세로 눈금 최소(xG)
+
+
+class MomentumChart(_Chart):
+    """경기 상세 기세 그래프(144 8) — 칸마다 (내 xG − 상대 xG). 가운데 선 위는 내 쪽(ACCENT_FILL), 아래는 상대(OPP_FILL).
+    칸 매기기·값은 core.momentum_bins(추가시간은 그 구간 마지막 칸). 구간 경계(45'·90'·105')에 옅은 세로 선.
+    bar_rects: (영역, 색) — 테스트가 방향·색을 잰다."""
+
+    def __init__(self):
+        super().__init__(min_h=120)
+        self._values: list[float] = []
+        self._tips: list[str] = []
+        self._ticks: list[tuple[int, str]] = []
+        self.bar_rects: list[tuple[QRectF, str]] = []
+
+    def set_data(self, values: list[float], tips: list[str], ticks: list[tuple[int, str]]) -> None:
+        """values: 칸마다 차이 · tips: 칸마다 말풍선 · ticks: (칸 경계 번호, 글자) — 0 은 왼쪽 끝, len(values) 는 오른쪽 끝."""
+        self._values, self._tips, self._ticks = [float(v) for v in values], list(tips), list(ticks)
+        self.update()
+
+    def scale(self) -> float:
+        return max([MOMENTUM_MIN_SCALE, *(abs(v) for v in self._values)])
+
+    def paintEvent(self, event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        self._hits, self.bar_rects = [], []
+        if not self._values:   # 슛이 하나도 없으면 화면이 빈 목록을 넘긴다
+            self._empty(p, "슛 기록 없음")
+            return
+        small = _small_font(self.font())
+        fm = QFontMetrics(small)
+        p.setFont(small)
+        w, h = self.width(), self.height()
+        ml = max(fm.horizontalAdvance("상대"), fm.horizontalAdvance("나")) + 8
+        mr, mt, mb = 6, 4, fm.height() + 8
+        bottom = h - mb
+        half = max((bottom - mt) / 2, 1)
+        zero = mt + half
+        n = len(self._values)
+        slot = (w - ml - mr) / n
+        bar = max(2.0, slot - GAP)
+        sc = self.scale()
+        p.setPen(QColor(T.TEXT_DIM))
+        p.drawText(QRectF(0, mt, ml - 4, fm.height()), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop, "나")
+        p.drawText(QRectF(0, bottom - fm.height(), ml - 4, fm.height()),
+                   Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignBottom, "상대")
+        for i, text in self._ticks:
+            x = ml + slot * i
+            if 0 < i < n:
+                p.setPen(QPen(QColor(T.CHART_GRID), 1))
+                p.drawLine(QPointF(x, mt), QPointF(x, bottom))
+            p.setPen(QColor(T.TEXT_DIM))
+            tw = fm.horizontalAdvance(text) + 2
+            left = min(max(x - tw / 2, 0.0), w - tw)   # 양 끝 눈금(0'·90'·120')이 창 밖으로 잘리지 않게
+            p.drawText(QRectF(left, bottom + 4, tw, fm.height()), Qt.AlignmentFlag.AlignCenter, text)
+        p.setPen(QPen(QColor(T.CHART_AXIS), 1))
+        p.drawLine(QPointF(ml, zero), QPointF(w - mr, zero))
+        for i, v in enumerate(self._values):
+            x = ml + slot * i + (slot - bar) / 2
+            bh = half * abs(v) / sc
+            if bh > 0:
+                col = T.ACCENT_FILL if v > 0 else T.OPP_FILL
+                rect = QRectF(x, zero - bh, bar, bh) if v > 0 else QRectF(x, zero, bar, bh)
+                r = min(BAR_RADIUS, bar / 2, bh)
+                path = QPainterPath()
+                path.addRoundedRect(rect, r, r)
+                p.fillPath(path, QColor(col))
+                self.bar_rects.append((rect, col))
+            self._hits.append((QRectF(ml + slot * i, mt, slot, bottom - mt), self._tips[i]))
+
+
+class PeriodBars(_Chart):
+    """이 경기 15분 구간 막대(144 9) — 구간마다 내 xG(ACCENT_FILL)·상대 xG(OPP_FILL) 막대 둘, 아래에 구간 이름과 슛 수.
+    칸은 core.period_bins([승부처 분석] 15분 득실과 같은 칸 + 연장 한 칸). bar_rects: (영역, 색)."""
+
+    def __init__(self):
+        super().__init__(min_h=130)
+        self._items: list[tuple[str, float, float, int, int, str]] = []
+        self.bar_rects: list[tuple[QRectF, str]] = []
+
+    def set_data(self, items: list[tuple[str, float, float, int, int, str]]) -> None:
+        """items: (구간 이름, 내 xG, 상대 xG, 내 슛, 상대 슛, 말풍선)."""
+        self._items = list(items)
+        self.update()
+
+    def scale(self) -> float:
+        return max([PERIOD_MIN_SCALE, *(v for it in self._items for v in it[1:3])])
+
+    def paintEvent(self, event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        self._hits, self.bar_rects = [], []
+        if not self._items or not any(it[3] or it[4] for it in self._items):
+            self._empty(p, "슛 기록 없음")
+            return
+        small = _small_font(self.font())
+        fm = QFontMetrics(small)
+        p.setFont(small)
+        w, h = self.width(), self.height()
+        ml, mr, mt = 4, 4, fm.height() + 4
+        mb = fm.height() * 2 + 8
+        bottom = h - mb
+        plot_h = max(bottom - mt, 1)
+        n = len(self._items)
+        slot = (w - ml - mr) / n
+        bw = max(3.0, min(BAR_MAX, (slot - 3 * GAP) / 2))
+        sc = self.scale()
+        p.setPen(QPen(QColor(T.CHART_AXIS), 1))
+        p.drawLine(QPointF(ml, bottom), QPointF(w - mr, bottom))
+        for i, (label, xf, xa, sf, sa, tip) in enumerate(self._items):
+            cx = ml + slot * (i + 0.5)
+            for j, (v, col) in enumerate(((xf, T.ACCENT_FILL), (xa, T.OPP_FILL))):
+                bh = plot_h * v / sc
+                if bh <= 0:
+                    continue
+                rect = QRectF(cx - bw - GAP / 2 if j == 0 else cx + GAP / 2, bottom - bh, bw, bh)
+                r = min(BAR_RADIUS, bw / 2, bh)
+                path = QPainterPath()
+                path.addRoundedRect(rect, r, r)
+                p.fillPath(path, QColor(col))
+                self.bar_rects.append((rect, col))
+                p.setPen(QColor(T.TEXT_DIM))
+                p.drawText(QRectF(rect.center().x() - 20, rect.top() - fm.height() - 1, 40, fm.height()),
+                           Qt.AlignmentFlag.AlignCenter, f"{v:.1f}")
+            p.setPen(QColor(T.TEXT))
+            p.drawText(QRectF(ml + slot * i, bottom + 4, slot, fm.height()), Qt.AlignmentFlag.AlignCenter, label)
+            p.setPen(QColor(T.TEXT_DIM))
+            p.drawText(QRectF(ml + slot * i, bottom + 4 + fm.height(), slot, fm.height()), Qt.AlignmentFlag.AlignCenter,
+                       f"슛 {sf}:{sa}")
+            self._hits.append((QRectF(ml + slot * i, 0, slot, h), tip))
+
+
 class ResultDots(_Chart):
     """최근 경기 결과 점 — 오래된 것 → 최신. 색만으로 구분하지 않게 점 안에 승/무/패 글자.
 

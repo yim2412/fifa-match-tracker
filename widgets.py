@@ -4895,6 +4895,13 @@ class PitchCard:
     sp_id: int | None
     grade: int | None = None
     note: str = ""      # 시세 줄 대신 쓸 글(⑨ "만난 12회 · 34%"). 비어 있으면 시세
+    ring: str = ""      # 144 10 패스 테두리 — "good"·"bad"·"mid"(core.pass_ring) · 비면 없음(경기 상세 축구장만 채운다)
+    ring_text: str = ""   # "성공/시도" — 칩이 작아 시세 줄을 뺄 때 같이 빠지고 말풍선에 남는다
+
+
+PASS_RING_COLORS = {"good": T.GOOD_FILL, "bad": T.BAD_FILL, "mid": T.DRAW_FILL}   # 좋음 초록 · 나쁨 빨강 · 사이는 무 회색
+PASS_RING_INSET = 4     # 칩 바깥 테두리(자리 색) 안쪽으로 이만큼 들어간 고리
+PASS_RING_W = 2
 
 
 class _PlayerChip(QWidget):
@@ -4917,7 +4924,13 @@ class _PlayerChip(QWidget):
         self.face: QPixmap | None = None
         self.season: QPixmap | None = None
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setToolTip(f"{card.pos_name} · {card.name}\n누르면 선수 카드")
+        self.setToolTip(f"{card.pos_name} · {card.name}{self._pass_tip()}\n누르면 선수 카드")
+
+    def _pass_tip(self) -> str:
+        return f"\n패스 {self.card.ring_text}" if self.card.ring_text else ""
+
+    def shows_pass_line(self) -> bool:
+        return bool(self.card.ring_text) and self.shows_price_line()
 
     def set_face(self, pixmap_path: str) -> None:
         pm = QPixmap(pixmap_path)
@@ -4933,7 +4946,7 @@ class _PlayerChip(QWidget):
 
     def set_card(self, ovr: int | None, price: int | None) -> None:
         self.ovr, self.price = ovr, price
-        tip = f"{self.card.pos_name} · {self.card.name}"
+        tip = f"{self.card.pos_name} · {self.card.name}{self._pass_tip()}"
         if ovr is not None:
             tip += f"\nOVR {ovr}: 카드 기본 포지션과 강화 기준입니다. 다른 자리에 세우면 게임 값과 다릅니다."
         self.setToolTip(tip + "\n누르면 선수 카드")
@@ -4958,6 +4971,12 @@ class _PlayerChip(QWidget):
         p.setPen(QPen(QColor(self.accent), 2))
         p.setBrush(QColor(T.PANEL))
         p.drawRoundedRect(QRectF(1, 1, w - 2, h - 2), 7, 7)
+        ring = PASS_RING_COLORS.get(self.card.ring)
+        if ring is not None:   # 나·상대 자리 색 테두리와 섞이지 않게 안쪽 고리로(144 10)
+            k = PASS_RING_INSET
+            p.setPen(QPen(QColor(ring), PASS_RING_W))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRoundedRect(QRectF(k, k, w - 2 * k, h - 2 * k), 5, 5)
 
         # 위 줄 — 포지션 배지(왼) · OVR(가운데) · 강화 배지(오른)
         top_h = max(16, int(h * 0.2))
@@ -4985,7 +5004,8 @@ class _PlayerChip(QWidget):
         line_h = max(self.MIN_FONT_PX + 4, int(h * 0.15))
         rest = h - y - 4
         price_on = self.shows_price_line()
-        name_lines = 1 + (1 if price_on else 0)
+        pass_on = self.shows_pass_line()
+        name_lines = 1 + (1 if price_on else 0) + (1 if pass_on else 0)
         if self.shows_face():
             d = max(16, min(w - 16, rest - name_lines * line_h - 2))
             face_r = QRectF((w - d) / 2, y, d, d)
@@ -5017,6 +5037,13 @@ class _PlayerChip(QWidget):
             p.setPen(QColor(T.TEXT_DIM))
             p.drawText(QRectF(4, y, w - 8, line_h), Qt.AlignmentFlag.AlignCenter,
                        QFontMetrics(pf).elidedText(line, Qt.TextElideMode.ElideRight, w - 8))
+            y += line_h
+        if pass_on:
+            pf = self._font(line_h * 0.7)
+            p.setFont(pf)
+            p.setPen(QColor(T.TEXT_DIM))
+            p.drawText(QRectF(4, y, w - 8, line_h), Qt.AlignmentFlag.AlignCenter,
+                       QFontMetrics(pf).elidedText(f"패스 {self.card.ring_text}", Qt.TextElideMode.ElideRight, w - 8))
         p.end()
 
     def mousePressEvent(self, event) -> None:

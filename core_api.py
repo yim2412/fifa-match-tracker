@@ -112,6 +112,7 @@ from stats import (
     shot_type_breakdown, team_color_baseline, team_color_mixed, team_color_stats, team_profile, time_of_day_rates,
     time_weekday_rates, VERSUS_ROWS, VersusLine, VersusProfile, versus_profile,
     MATCH_VERSUS_ROWS, MatchGoal, TimedShot, latest_match_with, match_goals, match_mvp, match_shots, match_sides, match_versus, went_to_extra,
+    ShotBin, momentum_bins, momentum_ticks, pass_ring, period_bins, shot_bin,
     FormBar, form_bars,
     ShootoutKeeper, shootout_keepers, shot_type_counts,
     Scorer, ShotSide, ShotSummary, shot_summary,
@@ -224,6 +225,7 @@ __all__ = [
     "time_weekday_rates", "trade_hint", "TIME_BANDS", "TRADE_HINT_GAMES", "WEEKDAYS",
     "VERSUS_ROWS", "VersusLine", "VersusProfile", "versus_profile",   # 65 M1 대시보드 나와 상대
     "MATCH_VERSUS_ROWS", "MatchGoal", "TimedShot", "latest_match_with", "match_goals", "match_mvp", "match_shots", "match_sides", "match_versus", "went_to_extra",   # 65 M3 경기 상세 창
+    "ShotBin", "momentum_bins", "momentum_ticks", "pass_ring", "period_bins", "shot_bin",   # 144 8~10 경기 상세 기세·15분 막대·패스 테두리
     "FormBar", "form_bars",   # 143 대시보드 최근 경기 득실 막대
     "ShootoutKeeper", "shootout_keepers", "shot_type_counts",   # 65 M6 승부차기 상대 GK · 슛 타입 분포
     "Scorer", "ShotSide", "ShotSummary", "shot_summary",   # 65 M8 슛 맵 오른쪽 패널
@@ -310,6 +312,7 @@ FILTER_PLAN: dict[str, tuple[str, tuple[str, ...]]] = {
         "formation_label", "opponent_squad", "own_squad", "position_line", "ranker_targets", "ranker_values",
         "season_divisions", "season_id_of", "shot_distance_breakdown", "shot_type_breakdown",
         "trade_hint", "match_goals", "match_mvp", "match_shots", "match_sides", "match_versus", "went_to_extra",
+        "momentum_bins", "momentum_ticks", "pass_ring", "period_bins", "shot_bin",
         "reward_for", "win_divisions", "win_rewards", "week_band")},
 }
 

@@ -16349,6 +16349,93 @@ def test_match_detail_dialog_m3():
         dlg2.deleteLater()
 
 
+def test_match_detail_pictures_144():
+    """144 8~10 — 요약의 기세 그래프·15분 막대는 core.momentum_bins·period_bins 값 그대로(칸 너비는 config 배선) ·
+    막대 방향·색 · 스쿼드 축구장 칩의 패스 테두리는 core.pass_ring 그대로 · 구단주 비교 축구장(기본 조립)은 테두리 없음."""
+    import charts
+    import widgets
+    d = next(x for x in _DETAILS if app_main.parse_match(x, _OUID) and core.shot_map([x], _OUID, mine=True).total
+             and core.shot_map([x], _OUID, mine=False).total)
+    shots = core.match_shots(d, _OUID)
+    extra = core.went_to_extra(d)
+    dlg = _win._make_match_detail(d, tab="요약")
+    try:
+        mo, pb = dlg.momentum, dlg.period_bars
+        assert isinstance(mo, charts.MomentumChart) and isinstance(pb, charts.PeriodBars)
+        want = core.momentum_bins(shots, extra, app_main.config.MOMENTUM_BIN_MIN)
+        assert mo._values == [b.diff for b in want] and len(want) == (24 if extra else 18), len(want)
+        assert mo._ticks == core.momentum_ticks(app_main.config.MOMENTUM_BIN_MIN, extra)
+        mo.resize(600, 140)
+        mo.grab()
+        ups = [c for r, c in mo.bar_rects if c == app_main.T.ACCENT_FILL]
+        downs = [c for r, c in mo.bar_rects if c == app_main.T.OPP_FILL]
+        assert len(ups) == sum(1 for b in want if b.diff > 0) and len(downs) == sum(1 for b in want if b.diff < 0)
+        assert ups and downs, "픽스처 경기에 양쪽 칸이 다 있어야 방향을 잰다"
+        zero = min(r.bottom() for r, c in mo.bar_rects if c == app_main.T.ACCENT_FILL)
+        assert all(r.top() >= zero - 0.5 for r, c in mo.bar_rects if c == app_main.T.OPP_FILL), "상대 막대가 위로 그려졌다"
+        assert "나:" in mo._tips[0] and "상대:" in mo._tips[0]
+        pw = core.period_bins(shots, extra)
+        assert [(it[0], it[1], it[2], it[3], it[4]) for it in pb._items] == \
+            [(b.label, b.xg_for, b.xg_against, b.shots_for, b.shots_against) for b in pw]
+        assert sum(it[3] for it in pb._items) == sum(1 for s in shots if s.mine)
+        pb.resize(600, 160)
+        pb.grab()
+        assert len(pb.bar_rects) == sum((b.xg_for > 0) + (b.xg_against > 0) for b in pw) and pb.bar_rects
+        assert mo.toolTip() and pb.toolTip(), "용어 말풍선이 없다"
+        # 패스 테두리 — 칩마다 core.pass_ring 그대로 · 시도 0 이면 글 없음
+        for key, side in zip(("mine", "opp"), core.match_sides(d, _OUID)):
+            chips = {sp: cs[0] for sp, cs in dlg.pitches[key]._chips_by_sp.items()}
+            starters = [p for p in side["player"] if p.get("spPosition") != core.SUB_POSITION]
+            assert len(chips) == len(starters)
+            for p in starters:
+                ring, ok, tries = core.pass_ring(p)
+                c = chips[p["spId"]].card
+                assert (c.ring, c.ring_text) == (ring, f"{ok}/{tries}" if tries else ""), (p["spId"], c)
+        rings = [cs[0].card.ring for pw_ in dlg.pitches.values() for cs in pw_._chips_by_sp.values()]
+        assert any(rings), "픽스처 선발에 테두리가 하나도 없다 — 위 단언이 빈다"
+        # 그림 — 같은 칩에서 테두리만 있고 없고
+        base = widgets.PitchCard(1, "ST", "가", 1)
+        plain = widgets._PlayerChip(base, "#888888")
+        ringed = widgets._PlayerChip(widgets.PitchCard(1, "ST", "가", 1, ring="good", ring_text="9/10"), "#888888")
+        text_only = widgets._PlayerChip(widgets.PitchCard(1, "ST", "가", 1, ring="", ring_text="9/10"), "#888888")
+        for c in (plain, ringed, text_only):
+            c.resize(100, 110)
+        assert plain.grab().toImage() != text_only.grab().toImage() and ringed.shows_pass_line()
+        assert text_only.grab().toImage() != ringed.grab().toImage(), "테두리가 그려지지 않았다(글만 같고 고리만 다른 칩)"
+        ringed.resize(100, widgets._PlayerChip.PRICE_MIN_H - 1)
+        assert not ringed.shows_pass_line() and "패스 9/10" in ringed.toolTip()
+        # 구단주 비교 등 기본 조립은 테두리를 켜지 않는다
+        side0 = core.match_sides(d, _OUID)[0]
+        pitch, _ids = _win._make_pitch_from_players(side0["player"])
+        assert not any(cs[0].card.ring or cs[0].card.ring_text for cs in pitch._chips_by_sp.values())
+        pitch.deleteLater()
+    finally:
+        _win._close_match_detail(dlg)
+        dlg.deleteLater()
+    # 연장 경기 — 픽스처엔 없어 슛 하나를 연장 전반으로 옮긴다. 기세 24칸 · 15분 막대 끝 칸 "연장"
+    import copy
+    d3 = copy.deepcopy(d)
+    next(p for p in d3["matchInfo"] if p.get("ouid") == _OUID)["shootDetail"][0]["goalTime"] = (2 << 24) + 3 * 60
+    assert core.went_to_extra(d3) and not extra, "연장 경기를 못 지었다 — 아래 단언이 빈다"
+    dlg = _win._make_match_detail(d3, tab="요약")
+    try:
+        assert len(dlg.momentum._values) == 24 and dlg.momentum._ticks[-1] == (24, "120'"), len(dlg.momentum._values)
+        assert dlg.period_bars._items[-1][0] == "연장" and dlg.period_bars._items[-1][3] == 1
+    finally:
+        _win._close_match_detail(dlg)
+        dlg.deleteLater()
+    # 배선 — 칸 너비를 기본값이 아닌 값으로 바꾸면 기세 칸 수가 따라 바뀐다
+    keep = app_main.config.MOMENTUM_BIN_MIN
+    app_main.config.MOMENTUM_BIN_MIN = 15
+    dlg = _win._make_match_detail(d, tab="요약")
+    try:
+        assert len(dlg.momentum._values) == (8 if extra else 6), len(dlg.momentum._values)
+    finally:
+        app_main.config.MOMENTUM_BIN_MIN = keep
+        _win._close_match_detail(dlg)
+        dlg.deleteLater()
+
+
 def test_match_detail_shots_88():
     """88 P1·P2·P3 — 요약의 xG 흐름 선 끝 = [슛] 탭 xG · 경기 흐름 줄의 슛 점 · [재생] 한 칸씩(타이머 안 기다림) ·
     쪽을 바꾸면 멈추고 전부 · 창을 닫으면 타이머 멈춤 · 슛 맵의 다른 쓰임은 기본값 그대로(전부 보임)."""

@@ -26,7 +26,8 @@ import xgmodel
 # 등급 상수·판정은 models 에 있다(A6 의 draw_possible 이 써서) — 예전 이름 그대로 다시 내보낸다.
 from models import (CHAMPION_DIVISION_ID, SUPER_CHAMPION_DIVISION_ID, RateMixin,  # noqa: F401
                     END_ABORT, END_FORFEIT_LOSE, END_FORFEIT_WIN, END_NORMAL, draw_possible_of, end_type,
-                    MatchSummary, forfeit_loss, is_blank, is_champion_or_above, is_mixed, rated, result_of, team_rating, win_pct)
+                    MatchSummary, forfeit_loss, is_blank, is_champion_or_above, is_mixed, is_weak, rated, result_of, team_rating,
+                    win_pct)
 
 SUB_POSITION = 28  # spposition 메타: 28=SUB(교체 명단)
 GK_POSITION = 0
@@ -987,14 +988,13 @@ def goal_minute_buckets(details: list[dict], ouid: str) -> list[MinuteBucket]:
     buckets = [MinuteBucket(f"{lo}~{hi}") for lo, hi in MINUTE_BUCKETS]
     extra = MinuteBucket("연장")
 
+    width = MINUTE_BUCKETS[0][1] - MINUTE_BUCKETS[0][0]
+
     def place(period: int, sec: int) -> MinuteBucket:
-        if period >= 2:
-            return extra
-        # 전반은 0~44.9분으로, 후반은 45~89.9분으로 가둔다 — 그래야 전반
-        # 추가시간(45분+)이 후반 첫 구간(45~60)으로 새지 않고 30~45 에 남는다.
-        m = min(sec / 60, 44.99)
-        minute = m + (45 if period == 1 else 0)
-        return buckets[min(int(minute // 15), 5)]
+        # 칸은 경기 상세 15분 막대(period_bins)와 같은 shot_bin 으로 — 전반 추가시간(45분+)이 후반 첫 구간(45~60)으로
+        # 새지 않고 30~45 에 남는다. 연장(구간 2·3)은 한 칸.
+        i = shot_bin(period, sec, width)
+        return buckets[i] if i < len(buckets) else extra
 
     for d in details:
         me, opp = _me_opp(d, ouid)
@@ -2320,6 +2320,8 @@ class TimedShot(NamedTuple):
     y: float
     sp_id: int | None
     hit_post: bool = False   # 슛 맵이 흰 테두리로 그린다 — 재생이 시간 순 목록을 그대로 넘길 수 있게(ShotMapWidget 이 읽는 값)
+    period: int = 0          # 구간 코드(0 전반 · 1 후반 · 2·3 연장) — minute 은 추가시간을 가두지 않아 칸 매기기는 이것으로(144)
+    sec: int = 0             # 그 구간 안 경과 초
 
 
 def went_to_extra(detail: dict) -> bool:
@@ -2347,9 +2349,95 @@ def match_shots(detail: dict, ouid: str) -> list[TimedShot]:
             period, sec = decode_goal_time(sd.get("goalTime"))
             sp = sd.get("spId")
             out.append(TimedShot(PERIOD_START_MIN.get(period, 0) + sec / 60, mine, r, xg, x, y,
-                                 sp if isinstance(sp, int) else None, bool(sd.get("hitPost"))))
+                                 sp if isinstance(sp, int) else None, bool(sd.get("hitPost")), period, sec))
     out.sort(key=lambda s: s.minute)   # 파이썬 정렬은 안정 — 같은 분이면 먼저 담은 내 슛이 앞
     return out
+
+
+PERIOD_LEN_MIN = (45, 45, 15, 15)   # 구간 코드 0~3 의 정규 길이(분) — 추가시간은 그 구간 마지막 칸에 가둔다
+
+
+def _cells(period: int, width: int) -> int:
+    return -(-PERIOD_LEN_MIN[period] // width)
+
+
+def shot_bin(period: int, sec: int, width: int) -> int:
+    """(구간 코드, 경과 초) → 경기 전체에서 width 분 칸의 번호(144 8·9). 구간마다 정규 길이 안에 가둔다: 전반 47분 슛은
+    전반 마지막 칸이지 후반 첫 칸이 아니고, 후반 추가시간은 연장 첫 칸과 겹치지 않는다. 연장 전·후반도 각각 15분에
+    가둔다. 4 이상인 이상한 코드는 연장 후반으로 본다. 15분 득실(goal_minute_buckets)도 이 함수로 칸을 매긴다."""
+    period = min(max(period, 0), len(PERIOD_LEN_MIN) - 1)
+    before = sum(_cells(q, width) for q in range(period))
+    return before + min(int(max(sec, 0) // (width * 60)), _cells(period, width) - 1)
+
+
+def momentum_ticks(width: int, extra: bool) -> list[tuple[int, str]]:
+    """기세 그래프 아래 눈금 — (칸 경계 번호, "45'") · 구간 시작마다와 끝. momentum_bins 와 같은 칸 수."""
+    out, i = [], 0
+    for q in range(4 if extra else 2):
+        out.append((i, f"{PERIOD_START_MIN[q]}'"))
+        i += _cells(q, width)
+    out.append((i, "120'" if extra else "90'"))
+    return out
+
+
+@dataclass
+class ShotBin:
+    """한 칸의 양쪽 슛(144 8·9). 추가시간 슛도 그 구간 마지막 칸에 들어 있다."""
+    label: str
+    xg_for: float = 0.0
+    xg_against: float = 0.0
+    shots_for: int = 0
+    shots_against: int = 0
+    goals_for: int = 0
+    goals_against: int = 0
+
+    @property
+    def diff(self) -> float:
+        return self.xg_for - self.xg_against
+
+
+def _fill_bins(bins: list[ShotBin], shots: list[TimedShot], index) -> list[ShotBin]:
+    for s in shots:
+        b = bins[index(s)]
+        goal = int(s.result == SHOT_GOAL)
+        if s.mine:
+            b.xg_for += s.xg
+            b.shots_for += 1
+            b.goals_for += goal
+        else:
+            b.xg_against += s.xg
+            b.shots_against += 1
+            b.goals_against += goal
+    return bins
+
+
+def momentum_bins(shots: list[TimedShot], extra: bool, width: int | None = None) -> list[ShotBin]:
+    """기세 그래프(144 8) — width 분(기본 config.MOMENTUM_BIN_MIN) 칸마다 양쪽 xG. 연장이 아니면 연장 칸이 없다
+    (연장 슛이 있는데 extra 가 거짓이면 마지막 칸에 넣는다 — 버리지 않는다)."""
+    width = width or config.MOMENTUM_BIN_MIN
+    periods = range(4 if extra else 2)
+    bins = [ShotBin(f"{PERIOD_START_MIN[q] + i * width}~{PERIOD_START_MIN[q] + min((i + 1) * width, PERIOD_LEN_MIN[q])}")
+            for q in periods for i in range(_cells(q, width))]
+    return _fill_bins(bins, shots, lambda s: min(shot_bin(s.period, s.sec, width), len(bins) - 1))
+
+
+def period_bins(shots: list[TimedShot], extra: bool) -> list[ShotBin]:
+    """이 경기 15분 구간 막대(144 9) — [승부처 분석] 15분 득실과 같은 칸(MINUTE_BUCKETS + 연장 한 칸). 연장 전·후반은
+    한 칸으로 합친다(goal_minute_buckets 와 같다). 연장이 아닌 경기는 연장 칸이 없다."""
+    width = MINUTE_BUCKETS[0][1] - MINUTE_BUCKETS[0][0]
+    bins = [ShotBin(f"{lo}~{hi}") for lo, hi in MINUTE_BUCKETS] + ([ShotBin("연장")] if extra else [])
+    return _fill_bins(bins, shots, lambda s: min(shot_bin(s.period, s.sec, width), len(bins) - 1))
+
+
+def pass_ring(player: dict) -> tuple[str, int, int]:
+    """경기 상세 축구장 칩의 패스 테두리(144 10) — (판정, 성공, 시도). 판정은 "good"(PASS_RING_GOOD% 이상) · "bad"
+    (PASS_RING_BAD% 미만) · "mid"(그 사이) · ""(시도가 PASS_RING_MIN_TRIES 미만 — 테두리 없음). 시도 0 도 "" 다."""
+    st = player.get("status") or {}
+    tries, ok = int(_num(st, "passTry")), int(_num(st, "passSuccess"))
+    if tries <= 0 or is_weak(tries, config.PASS_RING_MIN_TRIES):
+        return "", ok, tries
+    rate = ok / tries * 100
+    return ("good" if rate >= config.PASS_RING_GOOD else "bad" if rate < config.PASS_RING_BAD else "mid"), ok, tries
 
 
 @dataclass
