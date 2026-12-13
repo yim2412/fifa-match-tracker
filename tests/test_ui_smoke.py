@@ -16382,6 +16382,11 @@ def test_match_detail_pictures_144():
         pb.grab()
         assert len(pb.bar_rects) == sum((b.xg_for > 0) + (b.xg_against > 0) for b in pw) and pb.bar_rects
         assert mo.toolTip() and pb.toolTip(), "용어 말풍선이 없다"
+        tiny = charts.PeriodBars()   # 슛은 있는데 xG 가 아주 작은 칸 — 숫자가 0 으로 읽히면 안 된다
+        tiny.set_data([("0~15", 0.04, 0.9, 1, 3, "")])
+        tiny.resize(300, 160)
+        tiny.grab()
+        assert tiny.value_texts == ["0.04", "0.90"], tiny.value_texts
         # 패스 테두리 — 칩마다 core.pass_ring 그대로 · 시도 0 이면 글 없음
         for key, side in zip(("mine", "opp"), core.match_sides(d, _OUID)):
             chips = {sp: cs[0] for sp, cs in dlg.pitches[key]._chips_by_sp.items()}
@@ -16404,6 +16409,13 @@ def test_match_detail_pictures_144():
         assert text_only.grab().toImage() != ringed.grab().toImage(), "테두리가 그려지지 않았다(글만 같고 고리만 다른 칩)"
         ringed.resize(100, widgets._PlayerChip.PRICE_MIN_H - 1)
         assert not ringed.shows_pass_line() and "패스 9/10" in ringed.toolTip()
+        # 칩 높이마다 글 줄이 칩 안에 든다 — 패스 줄이 생긴 높이부터 넘치던 자리(58~65 · 얼굴이 생기는 76~83)
+        for hh in range(widgets._PlayerChip.PRICE_MIN_H, 113):
+            ringed.resize(100, hh)
+            ringed.grab()
+            assert ringed.drawn_bottom <= hh - 2, (hh, ringed.drawn_bottom)
+        ringed.resize(100, widgets._PlayerChip.PASS_MIN_H - 1)
+        assert ringed.shows_price_line() and not ringed.shows_pass_line(), "시세 줄만 들어가는 높이에 패스 줄을 넣었다"
         # 구단주 비교 등 기본 조립은 테두리를 켜지 않는다
         side0 = core.match_sides(d, _OUID)[0]
         pitch, _ids = _win._make_pitch_from_players(side0["player"])

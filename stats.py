@@ -2431,10 +2431,11 @@ def period_bins(shots: list[TimedShot], extra: bool) -> list[ShotBin]:
 
 def pass_ring(player: dict) -> tuple[str, int, int]:
     """경기 상세 축구장 칩의 패스 테두리(144 10) — (판정, 성공, 시도). 판정은 "good"(PASS_RING_GOOD% 이상) · "bad"
-    (PASS_RING_BAD% 미만) · "mid"(그 사이) · ""(시도가 PASS_RING_MIN_TRIES 미만 — 테두리 없음). 시도 0 도 "" 다."""
+    (PASS_RING_BAD% 미만) · "mid"(그 사이) · ""(시도가 PASS_RING_MIN_TRIES 미만 — 테두리 없음). 시도 0 도 "" 다.
+    GK 는 늘 "" 다 — 긴 킥이 많아 12-14 실측 83%가 빨강이었다(자리 탓을 실수로 읽게 된다). 성공·시도는 그대로 준다."""
     st = player.get("status") or {}
     tries, ok = int(_num(st, "passTry")), int(_num(st, "passSuccess"))
-    if tries <= 0 or is_weak(tries, config.PASS_RING_MIN_TRIES):
+    if player.get("spPosition") == GK_POSITION or tries <= 0 or is_weak(tries, config.PASS_RING_MIN_TRIES):
         return "", ok, tries
     rate = ok / tries * 100
     return ("good" if rate >= config.PASS_RING_GOOD else "bad" if rate < config.PASS_RING_BAD else "mid"), ok, tries

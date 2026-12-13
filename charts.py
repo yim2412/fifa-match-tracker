@@ -1580,6 +1580,7 @@ class PeriodBars(_Chart):
         super().__init__(min_h=130)
         self._items: list[tuple[str, float, float, int, int, str]] = []
         self.bar_rects: list[tuple[QRectF, str]] = []
+        self.value_texts: list[str] = []
 
     def set_data(self, items: list[tuple[str, float, float, int, int, str]]) -> None:
         """items: (구간 이름, 내 xG, 상대 xG, 내 슛, 상대 슛, 말풍선)."""
@@ -1592,7 +1593,7 @@ class PeriodBars(_Chart):
     def paintEvent(self, event) -> None:
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        self._hits, self.bar_rects = [], []
+        self._hits, self.bar_rects, self.value_texts = [], [], []   # value_texts: 막대 위 숫자(테스트가 읽는다)
         if not self._items or not any(it[3] or it[4] for it in self._items):
             self._empty(p, "슛 기록 없음")
             return
@@ -1623,8 +1624,10 @@ class PeriodBars(_Chart):
                 p.fillPath(path, QColor(col))
                 self.bar_rects.append((rect, col))
                 p.setPen(QColor(T.TEXT_DIM))
+                text = f"{v:.2f}"   # 한 자리면 슛이 있어도 0.0 으로 읽혔다
+                self.value_texts.append(text)
                 p.drawText(QRectF(rect.center().x() - 20, rect.top() - fm.height() - 1, 40, fm.height()),
-                           Qt.AlignmentFlag.AlignCenter, f"{v:.1f}")
+                           Qt.AlignmentFlag.AlignCenter, text)
             p.setPen(QColor(T.TEXT))
             p.drawText(QRectF(ml + slot * i, bottom + 4, slot, fm.height()), Qt.AlignmentFlag.AlignCenter, label)
             p.setPen(QColor(T.TEXT_DIM))

@@ -238,6 +238,8 @@ def sections(names: dict | None = None) -> list[tuple[str, str]]:
 <ul>
 <li><b>문턱</b>: 성공률 {config.PASS_RING_GOOD:g}% 이상은 초록, {config.PASS_RING_BAD:g}% 미만은 빨강, 그 사이는 회색입니다. 시도가 {config.PASS_RING_MIN_TRIES}번보다 적으면 테두리를 그리지 않습니다.
 이 PC 에 저장된 감독모드 경기에서 패스를 {config.PASS_RING_MIN_TRIES}번 이상 시도한 선발 선수의 성공률은 가운데가 87.5%였고, {config.PASS_RING_GOOD:g}% 이상이 44%, {config.PASS_RING_BAD:g}% 미만이 16%였습니다.</li>
+<li><b>자리 차이</b>: 같은 실측에서 가운데 값은 수비 92.3%, 미드필더 84.6%, 공격 81.8%였습니다. 문턱은 하나라 수비수는 초록이, 공격수는 빨강이 조금 더 잘 나옵니다.
+골키퍼는 긴 킥이 많아 가운데 값이 57.1%이고 83%가 빨강이라 테두리를 그리지 않고 성공/시도만 적습니다.</li>
 <li><b>성공/시도</b>: 칸이 넉넉하면 칸 아래에 적고, 칸이 작아 시세 줄을 뺄 때는 선수에 마우스를 올리면 보입니다. 구단주 비교의 축구장은 여러 판을 모은 선발이라 테두리가 없습니다.</li>
 </ul>"""),
         ("저장된 전술", f"""

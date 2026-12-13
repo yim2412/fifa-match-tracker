@@ -305,10 +305,16 @@ def test_pass_ring_144():
     n = config.PASS_RING_MIN_TRIES
     assert ring(0, n)[0] == "bad" and ring(0, n - 1) == ("", 0, n - 1) and ring(0, 0) == ("", 0, 0)
     assert st.pass_ring({}) == ("", 0, 0) and st.pass_ring({"status": {"passTry": None, "passSuccess": "x"}}) == ("", 0, 0)
+    # GK 는 테두리 없음(글은 남는다) — 막지 않았으면 같은 기록이 빨강이다
+    low = {"passSuccess": 3, "passTry": 10}
+    assert st.pass_ring({"spPosition": 5, "status": low})[0] == "bad"
+    assert st.pass_ring({"spPosition": st.GK_POSITION, "status": low}) == ("", 3, 10)
     keep = config.PASS_RING_GOOD, config.PASS_RING_BAD, config.PASS_RING_MIN_TRIES
     try:   # 배선 — 기본값이 아닌 문턱으로 바꾸면 판정이 따라 바뀐다
         config.PASS_RING_GOOD, config.PASS_RING_BAD, config.PASS_RING_MIN_TRIES = 99.0, 10.0, 2
         assert ring(9, 10)[0] == "mid" and ring(0, 2)[0] == "bad" and ring(2, 2)[0] == "good"
+        config.PASS_RING_MIN_TRIES = 0   # 문턱을 0 으로 둬도 시도 0 은 0 으로 나누지 않고 테두리 없음
+        assert ring(0, 0) == ("", 0, 0) and ring(1, 1)[0] == "good"
     finally:
         config.PASS_RING_GOOD, config.PASS_RING_BAD, config.PASS_RING_MIN_TRIES = keep
 

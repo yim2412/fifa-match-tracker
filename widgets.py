@@ -4914,6 +4914,8 @@ class _PlayerChip(QWidget):
     MIN_FONT_PX = T.PX_FLOOR_BADGE
     FACE_MIN_H = 76     # 이보다 낮으면 얼굴을 뺀다
     PRICE_MIN_H = 58    # 이보다 낮으면 시세 줄을 뺀다
+    PASS_MIN_H = 66     # 이보다 낮으면 패스 줄을 뺀다(144 10) — 위 줄 16 + 4 + 글 세 줄(14) + 4 가 들어가는 높이
+    FACE_MIN_PX = 16    # 얼굴 지름이 이보다 작아질 자리면 얼굴을 뺀다(글 줄이 셋이면 76~83px 칩에서 넘쳤다)
 
     def __init__(self, card: PitchCard, accent: str):
         super().__init__()
@@ -4930,7 +4932,7 @@ class _PlayerChip(QWidget):
         return f"\n패스 {self.card.ring_text}" if self.card.ring_text else ""
 
     def shows_pass_line(self) -> bool:
-        return bool(self.card.ring_text) and self.shows_price_line()
+        return bool(self.card.ring_text) and self.shows_price_line() and self.height() >= self.PASS_MIN_H
 
     def set_face(self, pixmap_path: str) -> None:
         pm = QPixmap(pixmap_path)
@@ -5006,8 +5008,8 @@ class _PlayerChip(QWidget):
         price_on = self.shows_price_line()
         pass_on = self.shows_pass_line()
         name_lines = 1 + (1 if price_on else 0) + (1 if pass_on else 0)
-        if self.shows_face():
-            d = max(16, min(w - 16, rest - name_lines * line_h - 2))
+        if self.shows_face() and rest - name_lines * line_h - 2 >= self.FACE_MIN_PX:
+            d = min(w - 16, rest - name_lines * line_h - 2)
             face_r = QRectF((w - d) / 2, y, d, d)
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QColor(T.PANEL_2))
@@ -5044,6 +5046,8 @@ class _PlayerChip(QWidget):
             p.setPen(QColor(T.TEXT_DIM))
             p.drawText(QRectF(4, y, w - 8, line_h), Qt.AlignmentFlag.AlignCenter,
                        QFontMetrics(pf).elidedText(f"패스 {self.card.ring_text}", Qt.TextElideMode.ElideRight, w - 8))
+            y += line_h
+        self.drawn_bottom = y   # 테스트가 읽는다 — 마지막 글 줄의 아래 끝(칩 높이를 넘으면 잘린 것)
         p.end()
 
     def mousePressEvent(self, event) -> None:
