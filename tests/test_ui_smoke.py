@@ -13953,6 +13953,12 @@ def test_percentile_wheel_144():
     assert w.legend == ["공격", "수비", "스타일"]
     tips = [t for _r, t in w._hits]
     assert tips == ["가 · 백분위 100", "나 · 백분위 50", "다 · 분포 부족", "라 · 백분위 0"], tips
+    # 백분위 0 조각(10시 반 방향)도 바깥 쪽에 올리면 말풍선 — 조각 넓이로 잡으면 넓이 0 이라 안 떴다
+    import math as _m
+    cy0 = (w.height() - 4 - w.fontMetrics().height()) / 2
+    r0 = min(150 - 60, cy0 - 30) * 0.6
+    probe = QPointF(150 + r0 * _m.cos(_m.radians(135)), cy0 - r0 * _m.sin(_m.radians(135)))
+    assert [t for a, t in w._hits if a.contains(probe)] == ["라 · 백분위 0"], "백분위 0 조각에 말풍선이 안 뜬다"
     # 1시 반 방향(첫 조각 · 100) 바깥쪽에 공격 색 · 4시 반 방향(둘째 · 50) 안쪽에 수비 색, 바깥쪽엔 없다
     cx, cy = 150, (w.height() - 4 - w.fontMetrics().height()) / 2
 

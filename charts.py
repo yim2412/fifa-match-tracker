@@ -1719,7 +1719,12 @@ class PercentileWheel(_Chart):
             rect = QRectF(min(max(left, 0.0), w - tw), min(max(top, 0.0), h - fm.height()), tw, fm.height())
             p.setPen(QColor(T.TEXT))
             p.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)
-            self._hits.append((path, f"{label} · 백분위 {pct:.0f}" if pct is not None else f"{label} · 분포 부족"))
+            # 말풍선 자리는 조각 길이와 무관하게 바깥 원까지 — 백분위 0 조각은 넓이가 0 이라 올려도 안 떴다
+            hit = QPainterPath()
+            hit.moveTo(c)
+            hit.arcTo(QRectF(c.x() - r_max, c.y() - r_max, 2 * r_max, 2 * r_max), start - GAP, -(span - 2 * GAP))
+            hit.closeSubpath()
+            self._hits.append((hit, f"{label} · 백분위 {pct:.0f}" if pct is not None else f"{label} · 분포 부족"))
 
 
 @dataclass
