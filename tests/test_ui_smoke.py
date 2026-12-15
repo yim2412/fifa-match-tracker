@@ -14004,6 +14004,19 @@ def test_scatter_map_144():
     m.set_data(pts, x_label="x", y_label="y", x_fmt=str, y_fmt=str)   # 선형 · 칠하지 않음
     m.grab()
     assert "zero" in dict(m.drawn) and m.shade_rect is None
+    # 이름 겹침(실데이터 144) — 가까이 모인 점 다섯의 긴 이름: 놓은 이름끼리 안 겹치고 그림 칸 안 · 자리가 없으면 뺀다
+    crowd = [charts.ScatterPoint(10.0 + i * 0.01, 50.0 + i * 0.01, f"k{i}", "", mark=True, label=f"아주 긴 팀컬러 이름 {i}")
+             for i in range(5)]
+    m.set_data(crowd + [charts.ScatterPoint(1.0, 40.0, "lo", ""), charts.ScatterPoint(100.0, 60.0, "hi", "")],
+               x_label="x", y_label="y", x_fmt=str, y_fmt=str, x_log=True)
+    m.grab()
+    boxes = [b for _k, b in m.labels]
+    assert len(boxes) >= 2, m.labels   # 오른쪽에 하나만 놓고 나머지를 다 빼면 고친 보람이 없다
+    assert not any(a.intersects(b) for i, a in enumerate(boxes) for b in boxes[i + 1:]), "이름끼리 겹쳤다"
+    assert sorted([k for k, _b in m.labels] + m.skipped) == [f"k{i}" for i in range(5)], (m.labels, m.skipped)
+    assert m.skipped, "다섯이 한 점에 모였는데 다 놓였다 — 겹침 검사가 안 돈다"
+    # 1% 밑 점유율 눈금은 둘째 자리까지(실데이터 왼쪽 끝이 "0.0%")
+    assert [app_main.MainWindow._tc_share_fmt(x) for x in (0.03, 0.6, 5.0, 11.0)] == ["0.03%", "0.60%", "5.0%", "11%"]
 
 
 def test_tc_quadrant_and_value_top_144():
@@ -14099,6 +14112,8 @@ def test_tc_maps_screen_144():
             vm.grab()
             assert vm.shade_rect is not None and vm.shade_rect.width() >= 0, "내 값이 있는데 칠하지 않았다"
             assert {k for k, _c in vm.drawn} == {r.key for r in b.rows if r.value and r.elo is not None}
+            # 지도 이름은 옆 목록의 순위 번호(긴 팀컬러 이름이 겹쳤다 — 실데이터 144)
+            assert {pt.key: pt.label for pt in vm._pts if pt.mark} == {k: str(i) for i, k in enumerate(asked[-1][0][:2], 1)}, vm._pts
             _win._my_team_value = lambda: None
             _win._render_tc_maps()
             vm.grab()

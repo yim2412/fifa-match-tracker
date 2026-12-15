@@ -12027,7 +12027,8 @@ class MainWindow(QMainWindow):
     # 지도 축 글 — 그릴 때마다 람다를 새로 만들면 그래프 속성(주소)이 달라져 화면 지문이 흔들렸다(test_filter_screens)
     @staticmethod
     def _tc_share_fmt(x: float) -> str:
-        return f"{x:.1f}%" if x < 10 else f"{x:.0f}%"
+        # 1% 밑은 둘째 자리까지 — 실데이터 144 에서 왼쪽 끝 눈금이 "0.0%" 로 찍혔다(1만 명 중 몇 명 쓰는 팀컬러)
+        return f"{x:.2f}%" if x < 1 else f"{x:.1f}%" if x < 10 else f"{x:.0f}%"
 
     @staticmethod
     def _tc_rate_fmt(y: float) -> str:
@@ -12067,10 +12068,12 @@ class MainWindow(QMainWindow):
         mine = self._my_team_value()
         top = core.tc_value_top(rows, mine)
         self.tc_value_top_rows = top   # 테스트가 본다
-        marks = {r.key for r in top}
+        # 지도 이름은 옆 목록의 순위 번호 — 팀컬러 이름은 길고 상위 셋이 가까이 모여 겹쳤다(실데이터 144)
+        marks = {r.key: str(i) for i, r in enumerate(top, 1)}
         vpts = [charts.ScatterPoint(r.value, r.elo, r.key,
                                     f"{r.key}\n구단가치 중앙값 {self._won(r.value)} · 평균 점수 {r.elo:,.0f}\n{r.users:,}명",
-                                    dim=core.is_weak(r.users, config.META_MIN_USERS), mark=r.key in marks, label=r.key)
+                                    dim=core.is_weak(r.users, config.META_MIN_USERS), mark=r.key in marks,
+                                    label=marks.get(r.key, ""))
                 for r in rows if r.value is not None and r.value > 0 and r.elo is not None]
         self.tc_value_map.set_data(vpts, x_label="구단가치 중앙값(로그 눈금)", y_label="평균 점수", x_fmt=self._won,
                                    y_fmt=self._tc_elo_fmt, x_log=True, shade_x=mine)

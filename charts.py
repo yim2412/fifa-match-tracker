@@ -1758,6 +1758,8 @@ class ScatterMap(_Chart):
         self._empty_text = empty_text
         self.drawn: list[tuple[str, QPointF]] = []
         self.shade_rect: QRectF | None = None
+        self.labels: list[tuple[str, QRectF]] = []   # 그린 이름 (키, 자리)
+        self.skipped: list[str] = []                 # 자리가 없어 이름을 뺀 점
 
     def set_data(self, points: list[ScatterPoint], *, x_label: str, y_label: str, x_fmt, y_fmt, x_log: bool = False,
                  mid: tuple[float, float] | None = None, quads: tuple[str, str, str, str] | None = None,
@@ -1773,7 +1775,7 @@ class ScatterMap(_Chart):
     def paintEvent(self, event) -> None:
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        self._hits, self.drawn, self.shade_rect = [], [], None
+        self._hits, self.drawn, self.shade_rect, self.labels, self.skipped = [], [], None, [], []
         if not self._pts:
             self._empty(p, self._empty_text)
             return
@@ -1833,7 +1835,8 @@ class ScatterMap(_Chart):
             p.drawText(QRectF(left, mt + ph + 4, tw, fm.height()), Qt.AlignmentFlag.AlignCenter, text)
         p.drawText(QRectF(ml, mt + ph + 4 + fm.height(), pw, fm.height()), Qt.AlignmentFlag.AlignCenter, o["x_label"])
         p.drawText(QRectF(ml, 0, pw, mt), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, o["y_label"])
-        # 점 — 흐린 점부터(위에 덮이지 않게) · 이름은 mark 만
+        # 점 — 흐린 점부터(위에 덮이지 않게) · 이름은 mark 만, 점을 다 그린 뒤에
+        names = []
         for pt in sorted(self._pts, key=lambda q: (not q.dim, q.mark)):
             c = QPointF(X(pt.x), Y(pt.y))
             r = SCATTER_MARK_R if pt.mark else SCATTER_R
@@ -1844,10 +1847,21 @@ class ScatterMap(_Chart):
             self.drawn.append((pt.key, c))
             self._hits.append((QRectF(c.x() - r - 2, c.y() - r - 2, 2 * r + 4, 2 * r + 4), pt.tip))
             if pt.mark and pt.label:
-                tw = fm.horizontalAdvance(pt.label) + 4
-                left = c.x() + r + 2 if c.x() + r + 2 + tw <= ml + pw else c.x() - r - 2 - tw
-                p.setPen(QColor(T.TEXT))
-                p.drawText(QRectF(left, c.y() - fm.height() / 2, tw, fm.height()), Qt.AlignmentFlag.AlignCenter, pt.label)
+                names.append((pt, c, r))
+        # 이름 — 오른쪽 · 왼쪽 · 위 · 아래 중 앞서 놓은 이름과 안 겹치고 그림 칸 안인 첫 자리, 없으면 이름을 뺀다
+        # (실데이터 144: 가성비 상위 셋이 구단가치·점수가 가까워 이름 셋이 한 줄에 겹쳐 읽히지 않았다)
+        p.setPen(QColor(T.TEXT))
+        fh = fm.height()
+        for pt, c, r in names:
+            tw = fm.horizontalAdvance(pt.label) + 4
+            spots = (QRectF(c.x() + r + 2, c.y() - fh / 2, tw, fh), QRectF(c.x() - r - 2 - tw, c.y() - fh / 2, tw, fh),
+                     QRectF(c.x() - tw / 2, c.y() - r - 1 - fh, tw, fh), QRectF(c.x() - tw / 2, c.y() + r + 1, tw, fh))
+            box = next((b for b in spots if plot.contains(b) and not any(b.intersects(o) for _k, o in self.labels)), None)
+            if box is None:
+                self.skipped.append(pt.key)
+                continue
+            self.labels.append((pt.key, box))
+            p.drawText(box, Qt.AlignmentFlag.AlignCenter, pt.label)
 
     def key_at(self, pos: QPointF) -> str | None:
         """그 자리에 가장 가까운 점의 키 — 점 반지름 + 4px 안에서만."""
