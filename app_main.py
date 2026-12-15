@@ -17468,11 +17468,11 @@ class MainWindow(QMainWindow):
         ovr_lb.setStyleSheet(f"color: {T.ACCENT}; font-weight: bold;")
         v.addWidget(ovr_lb)
 
-        group_cards: dict[str, StatCard] = {}
+        group_cards: list[StatCard] = []
         grow_row = QHBoxLayout()
         for name in playerinfo.GROUP_NAMES:
             card = StatCard(name, T.ACCENT)
-            group_cards[name] = card
+            group_cards.append(card)
             grow_row.addWidget(card)
         v.addLayout(grow_row)
 
@@ -17526,8 +17526,11 @@ class MainWindow(QMainWindow):
                         refresh()
                         return
                 ovr_lb.setText(f"OVR {sim.ovr if sim.ovr is not None else NA}")
-                for name, card in group_cards.items():
-                    gv = sim.groups.get(name)
+                # 요약은 응답 순서대로 칸에 단다 — GK 는 요약 이름이 다르다(다이빙·핸들링 …)
+                got = list(sim.groups.items())
+                for i, card in enumerate(group_cards):
+                    name, gv = got[i] if i < len(got) else (playerinfo.GROUP_NAMES[i], None)
+                    card.cap.setText(name)
                     card.set(str(gv if gv is not None else NA))
                     if gv is not None:
                         card.value.setStyleSheet(

@@ -103,12 +103,13 @@ _CLUB_ITEM = re.compile(
 # <span class="diff">) 위 _ABILITY 로는 안 잡힌다. 닫는 태그를 요구하지
 # 않고 숫자만 뽑는다 — 개별 능력치(<li class="ab" data-positon="...">)와
 # 6분류 요약(<li class="ab">, data-positon 없음)이 같은 마크업을 쓰므로
-# 파싱 후 GROUP_NAMES 로 구분한다.
+# 속성 부분을 같이 받아 data-positon 으로 구분한다.
 _ABILITY_LI_PC = re.compile(
-    r'<li class="ab"[^>]*>\s*<div class="txt">([^<]+)</div>\s*'
+    r'<li class="ab"([^>]*)>\s*<div class="txt">([^<]+)</div>\s*'
     r'<div class="value[^"]*">\s*(\d+)', re.S)
 _OVR_PC = re.compile(r'<div class="ovr value">(\d+)</div>')
-GROUP_NAMES = {"스피드", "슛", "패스", "드리블", "수비", "피지컬"}
+# 필드 선수 6분류 요약 — 화면 카드의 처음 이름과 순서(튜플이라 순서가 고정된다 · GK 는 응답의 요약 이름으로 바꿔 단다)
+GROUP_NAMES = ("스피드", "슛", "패스", "드리블", "수비", "피지컬")
 # 포지션별 오버롤 — PC 페이지 오른쪽 축구장 그림의 값들. 응답의
 # <div class="ovr_set"> 안에 <div class="position st value">105</div> 꼴로 온다.
 _POSITION_OVR_SET = re.compile(r'<div class="position (\w+) value">(\d+)</div>')
@@ -312,15 +313,10 @@ def fetch_player_ability(sp_id: int, strong: int = 1, adapt: int = ADAPT_DEFAULT
     html = _checked(res, "능력치 시뮬레이터 조회")
     groups: dict[str, int] = {}
     abilities: dict[str, int] = {}
-    # 6분류 요약이 개별 능력치보다 먼저 온다. "드리블"은 요약과 개별 능력치
-    # 양쪽에 같은 이름으로 있으므로 첫 번째 것만 요약으로 받는다 — 안 그러면
-    # 개별 드리블(예: 107)이 요약 드리블(108)을 덮어써서 홈페이지와 1 어긋난다.
-    for name, value in _ABILITY_LI_PC.findall(html):
-        name = name.strip()
-        if name in GROUP_NAMES and name not in groups:
-            groups[name] = int(value)
-        else:
-            abilities[name] = int(value)
+    # 요약과 세부는 이름이 아니라 data-positon 속성으로 가른다(세부에만 있다). "드리블" 은 양쪽 이름이 같고,
+    # GK 카드는 요약이 다이빙·핸들링·킥·반응속도·스피드·위치선정이라 이름으로 가르면 세부 드리블이 요약으로 갔다(151 M1 에서 찾음).
+    for attrs, name, value in _ABILITY_LI_PC.findall(html):
+        (abilities if "data-positon" in attrs else groups)[name.strip()] = int(value)
     enhance_options: list[tuple[int, int, str]] = []
     for eid, label in _selector_items(html, "teamcolor_selector_wrap"):
         lv_m = _TEAMCOLOR_LV_PREFIX.match(label)

@@ -695,6 +695,31 @@ def test_sim_pos_of_golden():
         assert len(sim.club_options) == 5, sim.club_options
 
 
+def test_sim_groups_split_by_attribute_151():
+    """요약 6칸과 세부 능력치는 data-positon 으로 가른다 — 이름으로 가르면 GK 의 세부 드리블이 요약으로 가고
+    GK 요약(다이빙 …)이 세부 칸에 섞였다(151 M1 에서 찾음). 필드 선수는 요약·세부 드리블 둘 다 남는다."""
+    want = {100001179: (["다이빙", "핸들링", "킥", "반응속도", "스피드", "위치선정"], 53),
+            100000051: (list(playerinfo.GROUP_NAMES), 115),
+            268005003: (list(playerinfo.GROUP_NAMES), 104)}
+    for spid, (groups, dribble) in want.items():
+        text = gzip.open(_FIX / f"sim_{spid}.html.gz", "rt", encoding="utf-8").read()
+        keep = _with_web(_Res(200, text))
+        try:
+            sim = playerinfo.fetch_player_ability(spid)
+        finally:
+            ranker.web_get, config.WEB_DATA = keep
+        assert list(sim.groups) == groups, (spid, list(sim.groups))
+        assert len(sim.abilities) == 34 and sim.abilities["드리블"] == dribble, (spid, sim.abilities)
+        assert not set(sim.groups) & {"다이빙", "핸들링"} or "GK 다이빙" in sim.abilities
+    # 필드 선수 요약 드리블은 세부와 다른 값이다(시어러 118 · 세부 115)
+    text = gzip.open(_FIX / "sim_100000051.html.gz", "rt", encoding="utf-8").read()
+    keep = _with_web(_Res(200, text))
+    try:
+        assert playerinfo.fetch_player_ability(100000051).groups["드리블"] == 118
+    finally:
+        ranker.web_get, config.WEB_DATA = keep
+
+
 def test_parse_cm_kg():
     assert playerinfo.parse_cm("193cm") == 193 and playerinfo.parse_kg("82kg") == 82
     assert playerinfo.parse_cm("-") is None and playerinfo.parse_kg("") is None

@@ -11796,6 +11796,28 @@ def _open_card(sp_id):
     return _win._last_player_tabs
 
 
+def test_ability_tab_group_cards_follow_response_151():
+    """카드 [능력치] 탭 요약 카드 — 응답 순서와 이름대로(GK 는 다이빙 …). 예전엔 이름 집합(set)에서 꺼내 켤 때마다 순서가
+    바뀔 수 있었고 GK 는 요약 칸이 대부분 비었다(151 M1 에서 찾음)."""
+    w = _win._build_ability_tab(playerinfo.PlayerInfo(sp_id=100001179))
+    cards = w.findChildren(app_main.StatCard)
+    assert [c.cap.text() for c in cards] == list(playerinfo.GROUP_NAMES), [c.cap.text() for c in cards]
+    gk = {"다이빙": 127, "핸들링": 128, "킥": 109, "반응속도": 127, "스피드": 83, "위치선정": 126}
+    sim = playerinfo.AbilitySim(ovr=125, groups=gk, abilities={"드리블": 53}, club_options=[], position_ovrs={})
+    _win._ability_sim_loader.loaded.emit(sim)
+    assert [(c.cap.text(), c.value.text()) for c in cards] == [(k, str(v)) for k, v in gk.items()], \
+        [(c.cap.text(), c.value.text()) for c in cards]
+    field = dict(zip(playerinfo.GROUP_NAMES, (118, 130, 114, 118, 87, 122)))
+    _win._ability_sim_loader.loaded.emit(playerinfo.AbilitySim(ovr=124, groups=field, abilities={}, club_options=[],
+                                                               position_ovrs={}))
+    assert [(c.cap.text(), c.value.text()) for c in cards] == [(k, str(v)) for k, v in field.items()]
+    # 요약이 모자라게 오면 남은 칸은 원래 이름에 빈 값
+    _win._ability_sim_loader.loaded.emit(playerinfo.AbilitySim(ovr=1, groups={"스피드": 1}, abilities={}, club_options=[],
+                                                               position_ovrs={}))
+    assert cards[1].cap.text() == "슛" and cards[1].value.text() != "130", cards[1].value.text()
+    w.deleteLater()
+
+
 def test_scout_tab_one_request():
     """선수 카드 [랭커 기록] — 탭을 열 때 포지션 28개를 요청 하나로, 데이터 있는 자리만 표에. 홈페이지 스위치와 무관."""
     sp = st_mod.ranker_targets(_DETAILS, _OUID)[0][0]
