@@ -788,6 +788,8 @@ def _drive_uncovered() -> None:
                                 sleep=lambda s: None)
             finally:
                 config.WEB_DATA = _on
+            store.budget_mark_429(conn, "2026-12-09", f"{trackhourly.KIND}_block")   # 막힌 시각을 읽는 SELECT 까지 돌게
+            trackhourly._resting(conn, "2026-12-09", datetime(2026, 12, 9, 6, 0))
             trackhourly.load_ref_state(conn)
             trackhourly.load_status(conn)
             trackhourly.should_turn_off(conn, "2026-12-01T00:00:00")

@@ -11,7 +11,7 @@
 | 시즌 | `trackseason.backfill`(소급) → `trackseason.judge`. 적지 않는 시간(`wait`)이면 그 시간 줄을 하나도 안 씁니다 |
 | 사람 | 저장된 닉네임으로 검색 → `profile_sn` 이 같으면 기록. 다르면 그때만 오픈API 로 지금 닉네임을 확인해 다시(M6). 저장값이 비면 오픈API 로 확인하고 첫 응답 값을 받아들입니다(M5·N3). 랭킹 밖·기준 시각 없음·1쪽과 다른 기준 시각은 그 계정만 실패(M1·N5) |
 | 요청 | 차례로 보내고 사이에 `TRACK_REQ_GAP_S`(M4). 보내기 직전마다 하루 계수 `store.BUDGET_TRACK`(상한 `TRACK_DAILY_CAP` · M2). 요청 시각은 `RunResult.requests` |
-| 막힘 | 403·429·Cloudflare → 그 바퀴 끝 + 그날 `track_hourly_block`(`store.card_block_kinds` 에 있어 다른 웹 길도 같이 쉽니다). 이어진 날이 `TRAIT_BLOCK_DAYS` 이면 `should_turn_off` — 끄는 쪽(.env 쓰기)은 화면 스레드 몫(N7) |
+| 막힘 | 403·429·Cloudflare → 그 바퀴 끝 + 그날 `track_hourly_block`(`store.card_block_kinds` 에 있어 다른 웹 길도 같이 쉽니다). 이 길 자신은 그날 내내가 아니라 막힌 시각(`BLOCK_AT_KEY`)부터 `TRACK_BLOCK_PAUSE_H` 만 쉽니다(12-18 — 한 시간을 놓치면 되찾을 수 없어서). 다른 웹 길의 막힘이면 그날 쉽니다. 막힘 문구는 `RunResult.detail`. 이어진 날이 `TRAIT_BLOCK_DAYS` 이면 `should_turn_off` — 끄는 쪽(.env 쓰기)은 화면 스레드 몫(N7) |
 
 기록 시각은 컴퓨터 시계가 아니라 데이터센터 기준 시각입니다. 줄은 `INSERT OR IGNORE`(N17 — 같은 시각이 겹쳐도 한 줄).
 """
@@ -32,6 +32,7 @@ import trackshare
 
 REF_KEY = "track_hourly_ref"          # JSON {"ref", "round", "failed", "season_from"} — 처리한 기준 시각(R2)
 STATUS_KEY = "track_hourly_status"    # JSON — [정보] 상태 한 줄 재료(M11)
+BLOCK_AT_KEY = "track_hourly_block_at"   # 이 길이 마지막으로 막힌 시각(ISO) — 그 뒤 `TRACK_BLOCK_PAUSE_H` 만 쉰다
 KIND = store.BUDGET_TRACK
 NICK_DAY_PREFIX = "track_nick_day:"   # + ouid — 랭킹 밖 계정의 닉네임 확인을 한 날(하루 한 번 · [기록 지우기] 가 같이 지운다)
 MAX_ROUNDS = 2                        # 같은 기준 시각에 실패한 계정을 다시 받는 것까지(R2)
@@ -57,6 +58,7 @@ class RunResult:
     ok: int = 0
     total: int = 0
     failed: dict[str, str] = field(default_factory=dict)      # ouid → 사유
+    detail: str = ""                 # 막힘 문구(HTTP 상태 코드) — 12-17 막힘은 코드가 안 남아 까닭을 못 갈랐다
     requests: list[tuple[str, str]] = field(default_factory=list)   # (종류, 보낸 시각 ISO) — 강제 종료가 나면 맞대 본다(M4)
     renamed: list[str] = field(default_factory=list)          # 닉네임을 고친 ouid
 
@@ -143,8 +145,9 @@ class _Stop(Exception):
 class _Run:
     """한 바퀴의 요청 도우미 — 계수·간격·시각 기록·막힘 표시를 한곳에서(요청 직전에만 센다)."""
 
-    def __init__(self, conn, day, out, sleep, clock, cancel=lambda: False):
+    def __init__(self, conn, day, out, sleep, clock, cancel=lambda: False, now=None):
         self.conn, self.day, self.out, self.sleep, self.clock, self.cancel = conn, day, out, sleep, clock, cancel
+        self.now = now
         self.sent = 0
 
     def call(self, kind: str, fn, *args):
@@ -160,8 +163,13 @@ class _Run:
         self.out.requests.append((kind, self.clock().isoformat(timespec="seconds")))
         try:
             return fn(*args)
-        except ranker.RankBlocked:
+        except ranker.RankBlocked as e:
+            self.out.detail = str(e)
             store.budget_mark_429(self.conn, self.day, f"{KIND}_block")
+            if self.now is not None:
+                with self.conn:
+                    self.conn.execute("INSERT OR REPLACE INTO trade_state (key, value) VALUES (?, ?)",
+                                      (BLOCK_AT_KEY, self.now.isoformat(timespec="seconds")))
             raise _Stop("blocked")
         except ranker.RankOffline:
             raise _Stop("offline")
@@ -184,10 +192,10 @@ def run(conn: sqlite3.Connection, tracked: list[dict], now: datetime, *, fetch_r
     if fetch_nickname is None:
         fetch_nickname = default_fetch_nickname()
     day = _kst_day(now)
-    if store.budget_hit_429(conn, day, store.card_block_kinds()):
+    if _resting(conn, day, now):
         out.state = "blocked"
         return out
-    r = _Run(conn, day, out, sleep, clock, cancel)
+    r = _Run(conn, day, out, sleep, clock, cancel, now)
     try:
         return _run(conn, tracked, now, r, out, fetch_rows, fetch_person, fetch_nickname, planned_end, ends)
     except _Stop as e:
@@ -200,6 +208,24 @@ def run(conn: sqlite3.Connection, tracked: list[dict], now: datetime, *, fetch_r
     except sqlite3.Error:
         pass
     return out
+
+
+def _resting(conn: sqlite3.Connection, day: str, now: datetime) -> bool:
+    """쉬는 중인가 — 다른 웹 길의 막힘은 그날 내내, 이 길의 막힘은 막힌 시각부터 `TRACK_BLOCK_PAUSE_H` 만.
+    시각이 없는 옛 막힘 표시는 그날 내내로 본다."""
+    own = f"{KIND}_block"
+    if store.budget_hit_429(conn, day, tuple(k for k in store.card_block_kinds() if k != own)):
+        return True
+    if not store.budget_hit_429(conn, day, (own,)):
+        return False
+    row = conn.execute("SELECT value FROM trade_state WHERE key = ?", (BLOCK_AT_KEY,)).fetchone()
+    try:
+        at = datetime.fromisoformat(row[0]) if row else None
+    except (TypeError, ValueError):
+        at = None
+    if at is None or _kst_day(at) != day:
+        return True
+    return now < at + timedelta(hours=config.TRACK_BLOCK_PAUSE_H)
 
 
 def _run(conn, tracked, now, r, out, fetch_rows, fetch_person, fetch_nickname, planned_end, ends) -> RunResult:
@@ -430,4 +456,4 @@ def clear(conn: sqlite3.Connection) -> None:
 
 
 __all__ = ["RunResult", "probe", "run", "should_turn_off", "load_tracked", "load_ref_state", "load_status", "clear", "planned_end",
-           "REF_KEY", "STATUS_KEY", "KIND"]
+           "REF_KEY", "STATUS_KEY", "BLOCK_AT_KEY", "KIND"]

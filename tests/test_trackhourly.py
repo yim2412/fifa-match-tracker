@@ -457,12 +457,66 @@ def test_blocked_page_ends_the_round_marks_the_day_and_next_run_sends_nothing():
     assert out.state == "blocked" and _n(c) == 0 and _n(c, "elo_cut_hourly") == 0, out
     assert store.budget_hit_429(c, DAY, (f"{th.KIND}_block",))
     assert th.load_ref_state(c) is None                # 처리한 시간으로 치지 않는다
+    assert out.detail == "막힘", out.detail            # 막힘 문구가 로그까지 간다(12-17 은 코드가 안 남았다)
     asked = len(w.pages_asked)
     w.block_page = None
-    out = _go(c, w)                                    # 막지 않았다면 같은 날 다시 받는다
+    out = _go(c, w, now=datetime(2026, 12, 9, 6, 2))   # 막지 않았다면 10분 뒤 틱이 다시 받는다
     assert out.state == "blocked" and len(w.pages_asked) == asked and out.requests == []
     out = _go(c, w, now=datetime(2026, 12, 10, 5, 52))
     assert out.state == "ok" and out.wrote, out        # 다음 날은 다시 받는다
+
+
+def test_own_block_rests_only_pause_hours_not_the_whole_day():
+    """12-17: 03:10 막힘 한 번에 24시까지 쉬어 20시간을 잃었다 — 이 길 자신의 막힘은 TRACK_BLOCK_PAUSE_H 만 쉰다.
+    기본값(2)이 아닌 3 으로 재서 상수 배선까지 본다."""
+    c = _db()
+    _track(c, "a", "A", 11)
+    w = World()
+    w.add("A", 11)
+    w.block_page = 1
+    with cfg(TRACK_BLOCK_PAUSE_H=3):
+        assert _go(c, w).state == "blocked"            # NOW 05:52 에 막힘
+        w.block_page = None
+        asked = len(w.pages_asked)
+        out = _go(c, w, now=datetime(2026, 12, 9, 8, 51))
+        assert out.state == "blocked" and len(w.pages_asked) == asked, out   # 2시간 59분 — 아직 쉰다
+        out = _go(c, w, now=datetime(2026, 12, 9, 8, 52))
+        assert out.state == "ok" and out.wrote, out    # 3시간 — 같은 날 다시 받는다
+    assert store.budget_hit_429(c, DAY, (f"{th.KIND}_block",)), "날짜 막힘 표시는 남아야 끄기 셈이 그대로다"
+
+
+def test_own_block_without_time_rests_the_whole_day():
+    c = _db()
+    _track(c, "a", "A", 11)
+    store.budget_mark_429(c, DAY, f"{th.KIND}_block")   # 시각을 적기 전의 옛 표시
+    w = World()
+    w.add("A", 11)
+    out = _go(c, w, now=datetime(2026, 12, 9, 23, 50))
+    assert out.state == "blocked" and w.pages_asked == [], out
+
+
+def test_yesterdays_block_time_does_not_shorten_todays_mark():
+    c = _db()
+    _track(c, "a", "A", 11)
+    store.budget_mark_429(c, DAY, f"{th.KIND}_block")
+    c.execute("INSERT INTO trade_state (key, value) VALUES (?, ?)", (th.BLOCK_AT_KEY, "2026-12-08T23:30:00"))
+    c.commit()
+    w = World()
+    w.add("A", 11)
+    out = _go(c, w, now=datetime(2026, 12, 9, 22, 0))
+    assert out.state == "blocked" and w.pages_asked == [], out   # 오늘 막힌 시각을 모르니 그날 내내
+
+
+def test_other_web_road_block_still_rests_the_whole_day_after_pause():
+    c = _db()
+    _track(c, "a", "A", 11)
+    store.budget_mark_429(c, DAY, "specup_block")
+    c.execute("INSERT INTO trade_state (key, value) VALUES (?, ?)", (th.BLOCK_AT_KEY, "2026-12-09T01:00:00"))
+    c.commit()
+    w = World()
+    w.add("A", 11)
+    out = _go(c, w, now=datetime(2026, 12, 9, 23, 50))
+    assert out.state == "blocked" and w.pages_asked == [], out
 
 
 def test_other_web_road_blocked_today_means_no_request():

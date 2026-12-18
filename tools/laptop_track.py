@@ -153,6 +153,8 @@ def tick(data_dir: Path, now: datetime, *, sleep=time.sleep, cancel=lambda: Fals
                 note.update(ref=res.ref, ok=res.ok, total=res.total, cuts=res.cuts, req=len(res.requests))
                 if res.failed:
                     note["failed"] = sorted(set(res.failed.values()))
+                if res.detail:
+                    note["detail"] = res.detail
                 if res.state == "blocked" and trackhourly.should_turn_off(conn, _state_get(conn, ON_AT_KEY) or ""):
                     _state_set(conn, OFF_KEY, "blocked")
                     conn.commit()

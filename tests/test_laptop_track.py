@@ -164,7 +164,10 @@ def test_blocked_three_days_turns_off_and_stays_off():
         _roster(d, [{"ouid": "a", "nickname": "A", "profile_sn": 11}])
         states = []
         for day in (9, 10, 11, 12):   # 처음 켠 날(9일)은 안 센다(store.card_block_streak) — 그 뒤 사흘
-            states.append(_tick(d, w, datetime(2026, 12, day, 5, 52))[0])
+            state, note = _tick(d, w, datetime(2026, 12, day, 5, 52))
+            states.append(state)
+            if day == 9:
+                assert note.get("detail"), note   # 막힘 문구(HTTP 코드)가 로그 줄에 실린다 — 12-17 은 없어서 까닭을 못 갈랐다
         assert states == ["blocked", "blocked", "blocked", "off"], states
         w.block_page = None
         asked = len(w.pages_asked)
